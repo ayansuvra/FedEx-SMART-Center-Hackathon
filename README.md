@@ -138,6 +138,8 @@ herrings:
 
 Ground truth lives in `eval/ground_truth/`, outside the bundles the agent can read.
 
+Saikat Tunga (@saikatwebdev) is now contributing to this project.
+
 ## Repository layout
 
 ```
