@@ -14,7 +14,7 @@ libraries and one hosted model API. Each licence is compatible with this reposit
 | [PyYAML](https://github.com/yaml/pyyaml) | Config, lineage | MIT |
 | [python-dotenv](https://github.com/theskumar/python-dotenv) | Loads `.env` | BSD-3-Clause |
 | [pytest](https://github.com/pytest-dev/pytest) | Tests | MIT |
-| Google Gemini (`gemini-3.8-flash`, `gemini-4-helium`, fallbacks in `agent/config.yaml`) via Gemini API | Reasoning model (public, hosted) | Google API Terms of Service |
+| Google Gemini (`gemini-3.5-flash-lite`; fallbacks `gemini-3.1-flash-lite`, `gemini-3.5-flash`) via Gemini API | Reasoning model (public, hosted) | Google API Terms of Service |
 
 The simulated platform (`platform_sim/`), its company, vendors, accounts and incidents are fictional. Secrets in it
 are fake and exist only to test redaction.

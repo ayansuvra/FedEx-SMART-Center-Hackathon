@@ -1,0 +1,510 @@
+{
+  "package_id": "PKG-dataflow_max_workers",
+  "created_at": "2026-12-26T19:55:44+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-dataflow_max_workers",
+    "source": "cloud-monitoring",
+    "title": "events_backlog_age above threshold",
+    "description": "Pub/Sub subscription for shipment-events has old unacknowledged messages.",
+    "component": "shipment_events",
+    "metric": "oldest_unacked_age_s",
+    "observed_value": 2050.0,
+    "threshold": 900.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "events_backlog_age",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.95,
+    "failure_domain": "infra_config",
+    "failure_domain_rationale": "A recent configuration/infrastructure change capped Dataflow workers for year-end budget right before the incident onset, directly limiting pipeline throughput and causing an increasing Pub/Sub backlog and system lag.",
+    "severity": "SEV2",
+    "severity_rationale": "Key event-streaming pipeline SLA is broken with significant system lag and backlog buildup affecting downstream processing, but no data loss is reported.",
+    "affected_components": [
+      "shipment_events",
+      "dataflow_events_stream"
+    ],
+    "initial_hypotheses": [
+      "Dataflow worker capping introduced by recent cost-saving commit c91ba9e restricted processing capacity below the incoming message rate.",
+      "External dependency rate limiting or connection pool exhaustion on carrier API is slowing down processing.",
+      "Upstream traffic surge for shipment events has outscaled the nominal stream processing capacity."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E2",
+        "quote": "shipment_events | oldest_unacked_age_s | 19.77 | 2460 | +485.3 | 2026-12-20T02:00:00Z"
+      },
+      {
+        "evidence_id": "E3",
+        "quote": "[2026-12-20T01:15:00Z] COMMIT c91ba9e by finops.raj: cost: cap dataflow workers for year-end budget"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "[2026-12-20T02:07:00Z] dataflow_events_stream WARNING: Throughput 1427/s below input rate 3258/s; system lag 40s"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "A cost-saving configuration change capped the Dataflow pipeline max_workers at 2 instead of 20, restricting processing capacity and causing a massive message backlog and system lag.",
+    "failure_domain": "infra_config",
+    "component": "dataflow_events_stream",
+    "trigger": "Commit c91ba9e capping Dataflow workers for year-end budget",
+    "confidence": 0.95,
+    "confidence_rationale": "Direct commit evidence shows the max workers reduction, and matching logs show immediate throughput drop below the input rate starting right after deployment.",
+    "causal_chain": [
+      {
+        "step": "Commit c91ba9e updated config/pipeline.yaml to reduce Dataflow max_workers from 20 to 2",
+        "citations": [
+          {
+            "evidence_id": "E6",
+            "quote": "-  max_workers: 20\n+  max_workers: 2"
+          }
+        ]
+      },
+      {
+        "step": "Deployment updated the Dataflow job with the new pipeline options",
+        "citations": [
+          {
+            "evidence_id": "E3",
+            "quote": "[2026-12-20T01:45:00Z] DEPLOY dataflow_events_stream version=v2.8.1 commit=c91ba9e by=ci-deployer update job with new pipeline options"
+          }
+        ]
+      },
+      {
+        "step": "Pipeline throughput fell below the incoming message rate, causing system lag and backlog buildup",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "[2026-12-20T02:07:00Z] dataflow_events_stream WARNING: Throughput 1427/s below input rate 3258/s; system lag 40s"
+          }
+        ]
+      },
+      {
+        "step": "Pub/Sub subscription backlog age crossed the alert threshold",
+        "citations": [
+          {
+            "evidence_id": "E1",
+            "quote": "[2026-12-20T06:15:00Z] firing events_backlog_age on shipment_events: value=2050 threshold=900 oldest unacked message age above 15 min"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-20T01:15:00Z",
+        "event": "Commit c91ba9e created to cap Dataflow workers",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T01:45:00Z",
+        "event": "Dataflow stream deployed with updated pipeline options",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T02:00:00Z",
+        "event": "System lag and message backlog onset begins",
+        "evidence_ids": [
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T02:07:00Z",
+        "event": "Dataflow logs first throughput warning",
+        "evidence_ids": [
+          "E4"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "Events backlog age alert fires",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "Dataflow worker capping introduced by recent cost-saving commit c91ba9e restricted processing capacity below the incoming message rate.",
+        "status": "confirmed",
+        "reasoning": "Direct diff of commit c91ba9e shows max_workers changed from 20 to 2, directly explaining the throughput bottleneck.",
+        "evidence_ids": [
+          "E3",
+          "E6",
+          "E8"
+        ]
+      },
+      {
+        "statement": "External dependency connection pool exhaustion or rate-limiting on carrier API is slowing down processing.",
+        "status": "ruled_out",
+        "reasoning": "Sporadic connection pool warnings occurred well after the backlog started building and did not cause a systemic slowdown.",
+        "evidence_ids": [
+          "E2",
+          "E4",
+          "E9"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "shipment_events",
+      "dataflow_events_stream",
+      "bq_raw_tracking_events",
+      "composer_shipments_hourly"
+    ],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 4,
+    "valid_citations": 4,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "A cost-saving commit c91ba9e capped the Dataflow pipeline max_workers at 2 instead of 20, restricting processing capacity and causing a massive message backlog and system lag. The recommended change is to revert max_workers back to 20.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Revert the max_workers setting in config/pipeline.yaml from 2 to 20 or reapply the previous pipeline configuration.",
+        "owner_hint": "Data Platform / FinOps Team",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Trigger a deployment/update of the Dataflow job to pick up the restored max_workers value.",
+        "owner_hint": "CI/CD Pipeline / DevOps",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Establish a resource review policy requiring data platform approval before modifying streaming pipeline infrastructure limits like max_workers.",
+        "owner_hint": "Data Platform Architecture",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Implement automated load testing for configuration changes affecting pipeline resource limits.",
+        "owner_hint": "QA / Testing Team",
+        "reversible": true
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Increasing max_workers back to 20 will increase cloud compute costs, contradicting the initial cost-saving objective.",
+        "likelihood": "high",
+        "mitigation": "Coordinate with FinOps to identify alternative cost reduction strategies that do not breach pipeline service level agreements (SLAs)."
+      }
+    ],
+    "impact": "Applying the change restores pipeline throughput, clears the Pub/Sub backlog, and returns system lag to baseline levels. Not applying the change will result in continued growth of the message backlog, potential data freshness SLA breaches, and downstream reporting delays.",
+    "validation_approach": [
+      "Verify via monitoring that Dataflow max_workers scales up beyond 2 under load.",
+      "Confirm that pipeline throughput exceeds the incoming message rate (throughput > 3200/s).",
+      "Monitor metric anomalies to ensure backlog_messages and system_lag_s return to baseline levels.",
+      "Check that the firing alert events_backlog_age resolves."
+    ],
+    "rollback_plan": [
+      "If unexpected resource scaling issues occur post-revert, adjust max_workers to an intermediate value (e.g., 10) rather than dropping immediately back to 2."
+    ],
+    "alternatives_considered": [
+      "Optimizing pipeline code to run efficiently on 2 workers (ruled out because processing overhead and incoming message rate of ~3258/s vastly exceed single-worker capacity)."
+    ],
+    "preventive_actions": [
+      "Add unit or configuration validation tests that check minimum required worker allocations for streaming pipelines.",
+      "Configure alerting on pipeline throughput dropping below input message rates before backlog age critical thresholds are breached."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E6",
+        "quote": "-  max_workers: 20\n+  max_workers: 2"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "[2026-12-20T02:07:00Z] dataflow_events_stream WARNING: Throughput 1427/s below input rate 3258/s; system lag 40s"
+      },
+      {
+        "evidence_id": "E1",
+        "quote": "[2026-12-20T06:15:00Z] firing events_backlog_age on shipment_events: value=2050 threshold=900 oldest unacked message age above 15 min"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:53:55+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing events_backlog_age on shipment_events: value=2050 threshold=900 oldest unacked message age above 15 min",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:53:55+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\nshipment_events | backlog_messages | 1452 | 4.8e+05 | +1153.8 | 2026-12-20T02:00:00Z\ndataflow_events_stream | system_lag_s | 14.93 | 2640 | +670.1 | 2026-12-20T02:00:00Z\nshipment_events | oldest_unacked_age_s | 19.77 | 2460 | +485.3 | 2026-12-20T02:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:53:55+00:00",
+      "content": "7 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T01:15:00Z] COMMIT c91ba9e by finops.raj: cost: cap dataflow workers for year-end budget\n[2026-12-20T01:45:00Z] DEPLOY dataflow_events_stream version=v2.8.1 commit=c91ba9e by=ci-deployer update job with new pipeline options\n[2026-12-20T03:15:00Z] COMMIT e29a71b by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:53:55+00:00",
+      "content": "8 matching entries; first=2026-12-20T02:07:00Z last=2026-12-20T06:22:00Z; by severity={'WARNING': 8}\nMost frequent message patterns: 5x Throughput <n>/s below input rate <n>/s; system lag <n>s; 2x urllib<n> connection pool is full, discarding connection: api.carrier.example; 1x enrich_geocode: transient error ConnectionResetError, retry <n>/<n> succeeded\nShowing 8:\n[2026-12-20T02:07:00Z] dataflow_events_stream WARNING: Throughput 1427/s below input rate 3258/s; system lag 40s\n[2026-12-20T03:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T03:19:00Z] dataflow_events_stream WARNING: Throughput 1482/s below input rate 3184/s; system lag 560s\n[2026-12-20T04:30:00Z] dataflow_events_stream WARNING: Throughput 1558/s below input rate 3146/s; system lag 1080s\n[2026-12-20T05:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T05:38:00Z] dataflow_events_stream WARNING: Throughput 1471/s below input rate 3265/s; system lag 1600s\n[2026-12-20T06:09:00Z] composer_shipments_hourly WARNING: enrich_geocode: transient error ConnectionResetError, retry 1/3 succeeded\n[2026-12-20T06:22:00Z] dataflow_events_stream WARNING: Throughput 1507/s below input rate 3233/s; system lag 2120s",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "shipment_events",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:53:55+00:00",
+      "content": "shipment_events [pubsub_topic] owner=data-platform\nUpstream (depends on): ingest_tracking(hop 1), carrier_tracking_api(hop 2)\nDownstream (impacted if this fails): dataflow_events_stream(hop 1), bq_raw_tracking_events(hop 2), composer_shipments_hourly(hop 3)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "show_commit",
+      "args": {
+        "ref": "c91ba9e"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:53:58+00:00",
+      "content": "commit c91ba9ead0be66a77afbe2385f98581e6d1c5041\nAuthor: finops.raj <[REDACTED:EMAIL]>\nDate:   2026-12-20T01:15:00Z\n\n    cost: cap dataflow workers for year-end budget\n---\n config/pipeline.yaml | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\ndiff --git a/config/pipeline.yaml b/config/pipeline.yaml\nindex ba31e7a..5b0d02d 100644\n--- a/config/pipeline.yaml\n+++ b/config/pipeline.yaml\n@@ -15,7 +15,7 @@ dataflow:\n   job_name: events-stream\n   machine_type: n2-standard-4\n   min_workers: 2\n-  max_workers: 20\n+  max_workers: 2\n   autoscaling_algorithm: THROUGHPUT_BASED\n geocoding:\n   max_qps: 120\n",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "search_logs",
+      "args": {
+        "component": "dataflow_events_stream",
+        "start": "2026-12-20T01:00:00Z",
+        "min_severity": "WARNING"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:53:59+00:00",
+      "content": "5 matching entries; first=2026-12-20T02:07:00Z last=2026-12-20T06:22:00Z; by severity={'WARNING': 5}\nMost frequent message patterns: 5x Throughput <n>/s below input rate <n>/s; system lag <n>s\nShowing 5:\n[2026-12-20T02:07:00Z] dataflow_events_stream WARNING: Throughput 1427/s below input rate 3258/s; system lag 40s\n[2026-12-20T03:19:00Z] dataflow_events_stream WARNING: Throughput 1482/s below input rate 3184/s; system lag 560s\n[2026-12-20T04:30:00Z] dataflow_events_stream WARNING: Throughput 1558/s below input rate 3146/s; system lag 1080s\n[2026-12-20T05:38:00Z] dataflow_events_stream WARNING: Throughput 1471/s below input rate 3265/s; system lag 1600s\n[2026-12-20T06:22:00Z] dataflow_events_stream WARNING: Throughput 1507/s below input rate 3233/s; system lag 2120s",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "read_repo_file",
+      "args": {
+        "ref": "c91ba9e",
+        "path": "config/pipeline.yaml"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:54:04+00:00",
+      "content": "# Pipeline runtime configuration (deployed with the Composer DAG)\nproject: acme-shipments-prod\nregion: asia-south1\nmanifests:\n  bucket: acme-landing\n  prefix: manifests/\n  sensor_timeout_s: 3600\nstaging:\n  dataset: staging\n  load_write_disposition: WRITE_APPEND\nmart:\n  dataset: mart\n  table: shipments_daily\ndataflow:\n  job_name: events-stream\n  machine_type: n2-standard-4\n  min_workers: 2\n  max_workers: 2\n  autoscaling_algorithm: THROUGHPUT_BASED\ngeocoding:\n  max_qps: 120\n  retries: 3\n  backoff_s: 2\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E9",
+      "tool": "search_logs",
+      "args": {
+        "start": "2026-12-20T01:00:00Z",
+        "min_severity": "WARNING",
+        "component": "ingest_tracking"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:54:04+00:00",
+      "content": "2 matching entries; first=2026-12-20T03:17:00Z last=2026-12-20T05:17:00Z; by severity={'WARNING': 2}\nMost frequent message patterns: 2x urllib<n> connection pool is full, discarding connection: api.carrier.example\nShowing 2:\n[2026-12-20T03:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T05:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E10",
+      "tool": "show_commit",
+      "args": {
+        "ref": "c91ba9e"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:54:13+00:00",
+      "content": "commit c91ba9ead0be66a77afbe2385f98581e6d1c5041\nAuthor: finops.raj <[REDACTED:EMAIL]>\nDate:   2026-12-20T01:15:00Z\n\n    cost: cap dataflow workers for year-end budget\n---\n config/pipeline.yaml | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\ndiff --git a/config/pipeline.yaml b/config/pipeline.yaml\nindex ba31e7a..5b0d02d 100644\n--- a/config/pipeline.yaml\n+++ b/config/pipeline.yaml\n@@ -15,7 +15,7 @@ dataflow:\n   job_name: events-stream\n   machine_type: n2-standard-4\n   min_workers: 2\n-  max_workers: 20\n+  max_workers: 2\n   autoscaling_algorithm: THROUGHPUT_BASED\n geocoding:\n   max_qps: 120\n",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E11",
+      "tool": "show_commit",
+      "args": {
+        "ref": "c91ba9e"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:54:20+00:00",
+      "content": "commit c91ba9ead0be66a77afbe2385f98581e6d1c5041\nAuthor: finops.raj <[REDACTED:EMAIL]>\nDate:   2026-12-20T01:15:00Z\n\n    cost: cap dataflow workers for year-end budget\n---\n config/pipeline.yaml | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\ndiff --git a/config/pipeline.yaml b/config/pipeline.yaml\nindex ba31e7a..5b0d02d 100644\n--- a/config/pipeline.yaml\n+++ b/config/pipeline.yaml\n@@ -15,7 +15,7 @@ dataflow:\n   job_name: events-stream\n   machine_type: n2-standard-4\n   min_workers: 2\n-  max_workers: 20\n+  max_workers: 2\n   autoscaling_algorithm: THROUGHPUT_BASED\n geocoding:\n   max_qps: 120\n",
+      "redactions": 1,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 9,
+        "input_tokens": 44728,
+        "output_tokens": 5659,
+        "total_tokens": 50387
+      },
+      "gemini-3.1-flash-lite": {
+        "calls": 5,
+        "input_tokens": 36165,
+        "output_tokens": 2141,
+        "total_tokens": 38306
+      }
+    },
+    "tool_calls": 11,
+    "investigation_tool_calls": 6,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.1-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      },
+      {
+        "role": "investigator",
+        "node": "investigate",
+        "failed_model": "gemini-3.5-flash-lite",
+        "next_model": "gemini-3.5-flash",
+        "error": "Error calling model 'gemini-3.5-flash-lite' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To mon"
+      },
+      {
+        "role": "investigator",
+        "node": "investigate",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.1-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      },
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash-lite",
+        "next_model": "gemini-3.5-flash",
+        "error": "Error calling model 'gemini-3.5-flash-lite' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To mon"
+      },
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.1-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      },
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.1-flash-lite",
+        "next_model": "gemini-3.5-flash",
+        "error": "504 DEADLINE_EXCEEDED. {'error': {'code': 504, 'message': 'Deadline expired before operation could complete.', 'status': 'DEADLINE_EXCEEDED'}}"
+      },
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "dataflow_max_workers",
+    "bundle": "dataflow_max_workers"
+  },
+  "decision": null
+}

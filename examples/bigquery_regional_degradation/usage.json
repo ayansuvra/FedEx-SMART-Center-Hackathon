@@ -1,0 +1,45 @@
+{
+  "run_id": "bigquery_regional_degradation",
+  "models": {
+    "gemini-3.5-flash-lite": {
+      "calls": 6,
+      "input_tokens": 33546,
+      "output_tokens": 4883,
+      "total_tokens": 38429
+    }
+  },
+  "tool_calls": 8,
+  "investigation_tool_calls": 3,
+  "external_services": [
+    "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+  ],
+  "models_used": {
+    "investigator": "gemini-3.5-flash-lite",
+    "reasoner": "gemini-3.5-flash-lite"
+  },
+  "model_fallbacks": [
+    {
+      "role": "reasoner",
+      "node": "diagnose",
+      "failed_model": "gemini-3.5-flash",
+      "next_model": "gemini-3.5-flash-lite",
+      "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+    }
+  ],
+  "model_versions": {
+    "investigator": "gemini-3.5-flash-lite",
+    "reasoner": "gemini-3.5-flash",
+    "fallbacks": [
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "temperature": 0.0,
+    "seed": 42,
+    "max_retries": 1,
+    "timeout_s": 75,
+    "fallback_rounds": 2,
+    "fallback_pause_s": 20,
+    "thinking_level": null
+  }
+}

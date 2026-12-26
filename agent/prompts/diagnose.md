@@ -8,6 +8,9 @@ Using ONLY the evidence catalogue below and the investigation notes, produce the
 - causal_chain: ordered cause -> effect steps from trigger to the observed signal. Every step needs at least one
   citation with an evidence_id from the catalogue and a SHORT quote copied verbatim from that evidence
   (copy exact characters, 3-15 words, no paraphrase, no ellipsis).
+- failure_domain: the single best id from this taxonomy, judged by where the ROOT CAUSE lies, not where the
+  symptom appears (use "other" if none fits):
+{taxonomy}
 - timeline: key timestamped events, each with evidence IDs.
 - hypotheses: every hypothesis considered, with status confirmed / ruled_out / open and why.
 - blast_radius: downstream components affected.

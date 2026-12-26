@@ -1,0 +1,440 @@
+{
+  "package_id": "PKG-bigquery_regional_degradation",
+  "created_at": "2026-12-26T19:56:21+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-bigquery_regional_degradation",
+    "source": "cloud-monitoring",
+    "title": "eta_service error rate above threshold",
+    "description": "Customer-facing ETA API is returning errors.",
+    "component": "eta_service",
+    "metric": "error_rate",
+    "observed_value": 0.085,
+    "threshold": 0.02,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "eta_service_errors",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.99,
+    "failure_domain": "gcp_service",
+    "failure_domain_rationale": "Google Cloud Service Health and BigQuery logs consistently report 503 backendError and elevated error rates/latency specifically in region asia-south1, confirming an external cloud provider degradation rather than an internal code defect or config change.",
+    "severity": "SEV2",
+    "severity_rationale": "Key pipeline and customer-facing eta_service are degraded and failing queries due to BigQuery regional errors, though fallback/cached mechanisms prevent total outage or data loss.",
+    "affected_components": [
+      "bigquery",
+      "eta_service",
+      "composer_shipments_hourly",
+      "bq_mart_shipments_daily"
+    ],
+    "initial_hypotheses": [
+      "Regional degradation of BigQuery in asia-south1 causing 503 backend errors for dependent queries and services.",
+      "Network connectivity issues between our VPC and BigQuery asia-south1 endpoint.",
+      "Recent client library pin (google-cloud-bigquery 3.27) interacting poorly with regional retries."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "Google Cloud Service Health: BigQuery - elevated error rates and latency for jobs in asia-south1. Our engineers are investigating."
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "composer_shipments_hourly ERROR: transform_shipments: Query job failed after 2 retries: 503 backendError: The service is currently unavailable. location=asia-south1"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "bigquery | job_error_rate | 0.001023 | 0.17 | +419.9 | 2026-12-20T04:00:00Z"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "Google Cloud BigQuery experienced a regional infrastructure degradation in asia-south1, returning 503 backendError responses that caused downstream pipeline failures and forced customer-facing services to fall back to cached data.",
+    "failure_domain": "gcp_service",
+    "component": "bigquery",
+    "trigger": "Google Cloud regional BigQuery infrastructure outage in asia-south1",
+    "confidence": 0.99,
+    "confidence_rationale": "Direct service health notifications, error logs with exact error codes and regions, and metric anomalies provide overwhelming and consistent proof of a regional GCP provider degradation.",
+    "causal_chain": [
+      {
+        "step": "Google Cloud BigQuery experienced regional infrastructure degradation and elevated error rates in asia-south1.",
+        "citations": [
+          {
+            "evidence_id": "E1",
+            "quote": "Google Cloud Service Health: BigQuery - elevated error rates and latency for jobs in asia-south1"
+          },
+          {
+            "evidence_id": "E2",
+            "quote": "bigquery | job_error_rate | 0.001023 | 0.17 | +419.9 | 2026-12-20T04:00:00Z"
+          }
+        ]
+      },
+      {
+        "step": "Airflow pipelines failed during query execution due to 503 backendError responses in the affected region.",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "composer_shipments_hourly ERROR: transform_shipments: Query job failed after 2 retries: 503 backendError: The service is currently unavailable. location=asia-south1"
+          }
+        ]
+      },
+      {
+        "step": "Customer-facing eta_service failed to read from BigQuery and fell back to cached data, triggering elevated error rates.",
+        "citations": [
+          {
+            "evidence_id": "E6",
+            "quote": "eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA"
+          },
+          {
+            "evidence_id": "E1",
+            "quote": "eta_service_errors on eta_service: value=0.085 threshold=0.02 error rate above 2%"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-20T04:00:00Z",
+        "event": "BigQuery regional error rate spikes and service health degradation begins in asia-south1.",
+        "evidence_ids": [
+          "E1",
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:10:00Z",
+        "event": "composer_shipments_hourly fails during transform_shipments task due to BigQuery 503 backendError.",
+        "evidence_ids": [
+          "E4"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:50:00Z",
+        "event": "eta_service encounters BigQuery read errors and starts serving cached ETA responses.",
+        "evidence_ids": [
+          "E6"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "eta_service_errors alert fires as observed error rate reaches 0.085 against a 0.02 threshold.",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "Regional degradation of BigQuery in asia-south1 causing 503 backend errors for dependent queries and services.",
+        "status": "confirmed",
+        "reasoning": "Confirmed by Google Cloud Service Health reports, spike in bigquery job error rates, and repeated 503 backendError logs explicitly citing asia-south1.",
+        "evidence_ids": [
+          "E1",
+          "E2",
+          "E4",
+          "E6"
+        ]
+      },
+      {
+        "statement": "Recent client library pin (google-cloud-bigquery 3.27) interacting poorly with regional retries.",
+        "status": "ruled_out",
+        "reasoning": "The commit was a routine dependency version pin on tracking_ingest, unrelated to regional routing or 503 service unavailable errors.",
+        "evidence_ids": [
+          "E7"
+        ]
+      },
+      {
+        "statement": "IAM or dataset access modification caused permission-related query failures.",
+        "status": "ruled_out",
+        "reasoning": "Granting read access to analysts on a dataset does not generate 503 backendError (service unavailable) responses across independent services.",
+        "evidence_ids": [
+          "E8"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "eta_service",
+      "composer_shipments_hourly",
+      "bq_mart_shipments_daily",
+      "finance_export"
+    ],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 5,
+    "valid_citations": 5,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "Google Cloud BigQuery experienced a regional infrastructure degradation in asia-south1 resulting in 503 backendError responses. Since this is an external cloud provider outage, no code or configuration changes should be made to resolve the root cause. Instead, remediation focuses on monitoring GCP status, ensuring graceful fallbacks in dependent services like eta_service, and triggering backfills for failed data pipelines once BigQuery recovers.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Monitor Google Cloud Service Health status for the asia-south1 region and BigQuery service recovery updates.",
+        "owner_hint": "DevOps / SRE",
+        "reversible": false
+      },
+      {
+        "order": 2,
+        "action": "Verify that customer-facing eta_service continues to successfully serve cached fallback data without complete request failure.",
+        "owner_hint": "Customer Apps Team",
+        "reversible": false
+      },
+      {
+        "order": 3,
+        "action": "Pause or let failing Airflow DAGs (composer_shipments_hourly) fail cleanly until GCP service health is fully restored, preventing unnecessary compute waste and rate-limit exhaustion.",
+        "owner_hint": "Data Engineering",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Wait for Google Cloud Platform to resolve the infrastructure degradation in asia-south1.",
+        "owner_hint": "GCP Provider",
+        "reversible": false
+      },
+      {
+        "order": 2,
+        "action": "Trigger manual backfills for composer_shipments_hourly, bq_mart_shipments_daily, and finance_export once BigQuery error rates return to baseline.",
+        "owner_hint": "Data Engineering",
+        "reversible": true
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Triggering backfills prematurely while BigQuery is still unstable may cause additional query failures and pipeline timeouts.",
+        "likelihood": "medium",
+        "mitigation": "Confirm metric bigquery job_error_rate returns to normal baseline levels (< 0.002) prior to triggering backfills."
+      },
+      {
+        "risk": "Stale cached data in eta_service may become excessively outdated if the outage is prolonged.",
+        "likelihood": "low",
+        "mitigation": "Review cache TTL policies and ensure fallback behavior alerts if cache age exceeds acceptable business thresholds."
+      }
+    ],
+    "impact": "Technical and business impact of applying this advisory: No infrastructure code changes are applied. By waiting out the provider outage and running post-recovery backfills, data freshness will recover within 1-2 hours of GCP resolution. Not applying remediation or failing to backfill would lead to permanent data gaps in downstream marts (bq_mart_shipments_daily) and prolonged reliance on stale cache in eta_service.",
+    "validation_approach": [
+      "Verify Google Cloud Service Health reports normal status for BigQuery in asia-south1.",
+      "Check that bigquery job_error_rate metric returns to baseline mean (~0.001).",
+      "Confirm composer_shipments_hourly and downstream DAGs complete successfully without 503 backendError.",
+      "Verify eta_service error rates drop below the 2% threshold and successful reads from BigQuery resume."
+    ],
+    "rollback_plan": [
+      "Since no direct platform modifications are applied, rollback is limited to canceling active backfill DAG runs if BigQuery experiences a secondary regression during recovery."
+    ],
+    "alternatives_considered": [
+      "Failing over BigQuery datasets to a different GCP region (e.g., asia-southeast1). Considered impractical due to dataset residency requirements and cross-region replication complexity during an active incident."
+    ],
+    "preventive_actions": [
+      "Implement multi-region redundancy or read-replicas for critical path analytical storage if high availability SLAs demand cross-region failover.",
+      "Enhance client-side retry logic with exponential backoff and jitter tailored for regional 503 backend errors."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "Google Cloud Service Health: BigQuery - elevated error rates and latency for jobs in asia-south1. Our engineers are investigating."
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "bigquery | job_error_rate | 0.001023 | 0.17 | +419.9 | 2026-12-20T04:00:00Z"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "composer_shipments_hourly ERROR: transform_shipments: Query job failed after 2 retries: 503 backendError: The service is currently unavailable. location=asia-south1"
+      },
+      {
+        "evidence_id": "E6",
+        "quote": "eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:56:03+00:00",
+      "content": "[2026-12-20T04:25:00Z] firing google_cloud_service_health on bigquery: value=None threshold=None Google Cloud Service Health: BigQuery - elevated error rates and latency for jobs in asia-south1. Our engineers are investigating.\n[2026-12-20T06:15:00Z] firing eta_service_errors on eta_service: value=0.085 threshold=0.02 error rate above 2%",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:56:03+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\nbigquery | job_error_rate | 0.001023 | 0.17 | +419.9 | 2026-12-20T04:00:00Z\neta_service | error_rate | 0.003901 | 0.085 | +82.4 | 2026-12-20T04:00:00Z\nbq_mart_shipments_daily | freshness_min | 17.86 | 198 | +69.9 | 2026-12-20T04:00:00Z\nbigquery | query_latency_p95_s | 3.996 | 39.76 | +61.0 | 2026-12-20T04:00:00Z\neta_service | p95_latency_ms | 178.7 | 1358 | +38.7 | 2026-12-20T04:00:00Z\nfinance_export | runtime_min | 12.12 | 39.07 | +24.8 | 2026-12-20T04:00:00Z\nbq_mart_shipments_daily | rows_published | 5987 | 0 | -3.9 | 2026-12-20T04:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:56:03+00:00",
+      "content": "5 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T03:15:00Z] COMMIT 98d34b0 by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:56:03+00:00",
+      "content": "21 matching entries; first=2026-12-20T04:10:00Z last=2026-12-20T06:32:00Z; by severity={'ERROR': 9, 'WARNING': 12}\nMost frequent message patterns: 3x transform_shipments: Query job failed after <n> retries: <n> backendError: The service is currently unavailable. locatio; 3x Task enrich_geocode skipped: upstream_failed; 3x Task dq_checks skipped: upstream_failed; 3x Task publish_mart skipped: upstream_failed; 3x DAG run shipments_hourly scheduled__<n>-<n>-<n>T<n>:<n>:<n>+<n>:<n> failed\nShowing 21:\n[2026-12-20T04:10:00Z] composer_shipments_hourly ERROR: transform_shipments: Query job failed after 2 retries: 503 backendError: The service is currently unavailable. location=asia-south1 {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:11:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:13:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:14:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:15:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 failed\n[2026-12-20T04:36:00Z] finance_export WARNING: Scheduled query finance_hourly_snapshot slow: 503 backendError on attempt 1, retrying (asia-south1)\n[2026-12-20T04:50:00Z] eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA\n[2026-12-20T05:12:00Z] composer_shipments_hourly ERROR: transform_shipments: Query job failed after 2 retries: 503 backendError: The service is currently unavailable. location=asia-south1 {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:14:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:16:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:17:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:18:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T05:05:00+00:00 failed\n[2026-12-20T05:27:00Z] eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA\n[2026-12-20T05:38:00Z] finance_export WARNING: Scheduled query finance_hourly_snapshot slow: 503 backendError on attempt 1, retrying (asia-south1)\n[2026-12-20T06:10:00Z] composer_shipments_hourly ERROR: transform_shipments: Query job failed after 2 retries: 503 backendError: The service is currently unavailable. location=asia-south1 {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:12:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:13:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:13:00Z] finance_export WARNING: Scheduled query finance_hourly_snapshot slow: 503 backendError on attempt 1, retrying (asia-south1)\n[2026-12-20T06:14:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:15:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T06:05:00+00:00 failed\n[2026-12-20T06:32:00Z] eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "eta_service",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:56:03+00:00",
+      "content": "eta_service [cloud_run_service] owner=customer-apps\nUpstream (depends on): bq_mart_shipments_daily(hop 1), bq_staging_shipments(hop 2), composer_shipments_hourly(hop 3)\nDownstream (impacted if this fails): none",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "search_logs",
+      "args": {
+        "query": "503",
+        "component": "eta_service",
+        "min_severity": "ERROR"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:56:09+00:00",
+      "content": "3 matching entries; first=2026-12-20T04:50:00Z last=2026-12-20T06:32:00Z; by severity={'ERROR': 3}\nMost frequent message patterns: 3x BigQuery read failed: <n> backendError (location asia-south<n>); returning cached ETA\nShowing 3:\n[2026-12-20T04:50:00Z] eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA\n[2026-12-20T05:27:00Z] eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA\n[2026-12-20T06:32:00Z] eta_service ERROR: BigQuery read failed: 503 backendError (location asia-south1); returning cached ETA",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "show_commit",
+      "args": {
+        "ref": "a8b6650"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:56:09+00:00",
+      "content": "commit a8b6650015c336a19bf07ca9a7c41e37dbc5b40c\nAuthor: dev.ops-bot <[REDACTED:EMAIL]>\nDate:   2026-12-18T14:15:00Z\n\n    chore: pin google-cloud-bigquery 3.27\n---\n ingest/tracking_ingest.py | 1 +\n 1 file changed, 1 insertion(+)\n\ndiff --git a/ingest/tracking_ingest.py b/ingest/tracking_ingest.py\nindex 9756e25..f7dc250 100644\n--- a/ingest/tracking_ingest.py\n+++ b/ingest/tracking_ingest.py\n@@ -9,3 +9,4 @@ SECRET = \"[REDACTED:SECRET_ASSIGNMENT]\n def credentials():\n     key = secretmanager.SecretManagerServiceClient().access_secret_version(name=SECRET).payload.data\n     return service_account.Credentials.from_service_account_info(json.loads(key))\n+# pinned deps\n",
+      "redactions": 2,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "search_audit_logs",
+      "args": {
+        "query": "bigquery"
+      },
+      "source": "audit",
+      "retrieved_at": "2026-12-26T19:56:09+00:00",
+      "content": "1 audit events:\n[2026-12-19T00:15:00Z] actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}",
+      "redactions": 1,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 6,
+        "input_tokens": 33546,
+        "output_tokens": 4883,
+        "total_tokens": 38429
+      }
+    },
+    "tool_calls": 8,
+    "investigation_tool_calls": 3,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "bigquery_regional_degradation",
+    "bundle": "bigquery_regional_degradation"
+  },
+  "decision": null
+}

@@ -51,6 +51,7 @@ class AgentState(TypedDict, total=False):
     tool_budget: int
     validation_retries: int
     send_backs: int
+    verify_nudged: bool
     usage: Annotated[dict, merge_usage]
     status: str
 
@@ -140,6 +141,13 @@ class IncidentAgent:
                 f"Your previous answer did not match the required schema ({err}). Return only a valid object.")]
         raise RuntimeError(f"{node}: model did not return a valid {schema.__name__}")
 
+    def _normalise_domain(self, obj, node: str) -> None:
+        """Keep failure_domain inside the configured taxonomy; anything else becomes 'other'."""
+        ids = self.settings.domain_ids()
+        if obj.failure_domain not in ids:
+            self.tracer.log("domain_normalised", node=node, proposed=obj.failure_domain, used="other")
+            obj.failure_domain = "other"
+
     def _catalogue(self, evidence: list[dict], per_item: int = 3000) -> str:
         parts = []
         for e in evidence:
@@ -184,6 +192,7 @@ class IncidentAgent:
             sweep_txt = "INITIAL EVIDENCE SWEEP:\n" + "\n".join(texts)
             result, usage = self._structured("investigator", Triage,
                                              [self._system("triage"), HumanMessage(f"{sig_txt}\n\n{sweep_txt}")], "triage")
+            self._normalise_domain(result, "triage")
             tr.log("node_end", node="triage", output=result.model_dump(mode="json"))
             first = HumanMessage(
                 f"{sig_txt}\n\nTRIAGE (preliminary, verify it):\n{result.model_dump_json(indent=2)}\n\n{sweep_txt}\n\n"
@@ -205,6 +214,16 @@ class IncidentAgent:
             else:
                 ai = self._call("investigator", lambda llm: llm.bind_tools(tb.tools).invoke(msgs), "investigate")
             new.append(ai)
+            if (not ai.tool_calls and remaining > 0 and not state.get("verify_nudged")
+                    and state.get("tool_calls", 0) < st.budgets.get("min_tool_calls", 0)):
+                new.append(HumanMessage(
+                    "Before concluding, verify with your own tool calls: (1) retrieve the most direct evidence for your "
+                    "leading hypothesis (for example the exact change, diff, config, permission or error), and (2) test "
+                    "at least one alternative hypothesis, including any recent change that looks related, and rule it in "
+                    "or out. Then write your summary."))
+                tr.log("verify_nudge", node="investigate", tool_calls=state.get("tool_calls", 0))
+                return {"messages": new, "verify_nudged": True,
+                        "usage": usage_from_message(ai, self._model_name("investigator"))}
             tr.log("llm_step", node="investigate", model=self._model_name("investigator"),
                    thought=text_of(ai)[:2000], tool_calls=[{"name": c["name"], "args": c["args"]} for c in ai.tool_calls],
                    budget_remaining=remaining)
@@ -215,6 +234,8 @@ class IncidentAgent:
             remaining = state.get("tool_budget", 0) - state.get("tool_calls", 0)
             if isinstance(last, AIMessage) and last.tool_calls and remaining > 0:
                 return "tools"
+            if isinstance(last, HumanMessage):
+                return "investigate"
             return "diagnose"
 
         def tools(state: AgentState):
@@ -248,6 +269,7 @@ class IncidentAgent:
                      f"INVESTIGATION NOTES:\n{notes}\n{feedback}\n\nEVIDENCE CATALOGUE "
                      f"({len(state['evidence'])} items, the only evidence you may cite):\n{self._catalogue(state['evidence'])}")
             rca, usage = self._structured("reasoner", RCAReport, [self._system("diagnose"), HumanMessage(human)], "diagnose")
+            self._normalise_domain(rca, "diagnose")
             tr.log("node_end", node="diagnose", model=self._model_name("reasoner"), output=rca.model_dump(mode="json"))
             return {"rca": rca.model_dump(mode="json"), "usage": usage}
 
@@ -331,7 +353,7 @@ class IncidentAgent:
             g.add_node(name, fn)
         g.add_edge(START, "triage")
         g.add_edge("triage", "investigate")
-        g.add_conditional_edges("investigate", route_investigate, ["tools", "diagnose"])
+        g.add_conditional_edges("investigate", route_investigate, ["tools", "diagnose", "investigate"])
         g.add_edge("tools", "investigate")
         g.add_edge("diagnose", "validate")
         g.add_conditional_edges("validate", route_validate, ["investigate", "recommend", "finish_l1"])

@@ -8,6 +8,7 @@ eval/results.md, which feed the usage declaration and the design document.
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import time
 import traceback
@@ -17,6 +18,19 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 GT_DIR = ROOT / "eval" / "ground_truth"
+EXAMPLES = ROOT / "examples"
+KEEP = ("package.json", "package.md", "trace.jsonl", "usage.json")
+
+
+def collect(run_dir: Path, name: str) -> None:
+    """Copy a run's deliverables (package, trace, usage) into the committed examples/ folder."""
+    dest = EXAMPLES / name
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.mkdir(parents=True)
+    for f in KEEP:
+        if (run_dir / f).exists():
+            shutil.copy2(run_dir / f, dest / f)
 INCIDENTS = ROOT / "incidents"
 
 
@@ -56,6 +70,9 @@ def main(names: list[str] | None = None):
         t0 = time.time()
         row = {"scenario": n, "expected": gt["summary"]}
         try:
+            run_dir = ROOT / "out" / "eval" / n
+            if run_dir.exists():
+                shutil.rmtree(run_dir, ignore_errors=True)  # fresh run, no stale checkpoint
             a = IncidentAgent(INCIDENTS / n, ROOT / "out" / "eval", run_id=n)
             st = a.start()
             row.update(score(gt, st))
@@ -64,6 +81,7 @@ def main(names: list[str] | None = None):
             row["tokens"] = sum(m.get("total_tokens", 0) for m in u.values() if isinstance(m, dict))
             row["root_cause"] = st["rca"]["root_cause"]
             row["usage"] = u
+            collect(a.out_dir, n)
         except Exception as exc:
             row["error"] = f"{type(exc).__name__}: {exc}"
             traceback.print_exc()

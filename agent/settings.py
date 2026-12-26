@@ -47,7 +47,11 @@ class Settings:
         return int(self.raw.get("level", 2))
 
     def taxonomy_text(self) -> str:
-        return "\n".join(f"  - {t['id']}: {t['name']}" for t in self.raw["taxonomy"])
+        return "\n".join(f"  - {t['id']}: {t['name']}" + (f" ({t['description']})" if t.get("description") else "")
+                         for t in self.raw["taxonomy"])
+
+    def domain_ids(self) -> set[str]:
+        return {t["id"] for t in self.raw["taxonomy"]}
 
     def prompt(self, name: str) -> str:
         text = self.prompts[name]

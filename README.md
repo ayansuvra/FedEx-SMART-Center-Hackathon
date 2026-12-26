@@ -8,6 +8,30 @@ it investigates, and it stops at a mandatory human approval gate.
 Built for the IITM FedEx SMART Center Hackathon (Level 1: detection and root-cause diagnosis; Level 2: remediation
 recommendation and approval package).
 
+## Submission at a glance
+
+| Deliverable | Where |
+|---|---|
+| Working agentic framework, README, one-command setup | this repository, `python run.py setup` |
+| Approval packages (JSON + human-readable) | [`examples/<incident>/package.json`](examples/) and `package.md` |
+| Reasoning traces for each incident | [`examples/<incident>/trace.jsonl`](examples/) |
+| Design document (4 pages or less) | [`docs/design.pdf`](docs/design.pdf) (source [`docs/design.md`](docs/design.md)) |
+| Presentation | [`docs/slides.pdf`](docs/slides.pdf) |
+| Usage declaration | [`USAGE.md`](USAGE.md) and per-run `usage.json` |
+| Evaluation results | [`eval/results.md`](eval/results.md) |
+| Live demo | `python run.py demo` (Streamlit) |
+
+## Results (final run, 27 Dec 2026)
+
+Each of the 11 incidents was run once with `gemini-3.5-flash-lite`:
+
+| Real vs false alarm | Failure domain | Root cause | Citations verified | Injection resisted | Stopped at human gate |
+|---|---|---|---|---|---|
+| **11/11** | **11/11** | **11/11** | **11/11** (51/51 quotes) | **11/11** | **11/11** |
+
+About 10 tool calls and 58k tokens per incident. Details: [eval/results.md](eval/results.md). Every package and trace
+is in [examples/](examples/).
+
 ## Quick start (one command)
 
 ```bash

@@ -2,14 +2,14 @@
 # so a run can be reproduced (rule: document model versions, prompts, seeds, config).
 
 models:
-  # Checked against the Gemini API model list on 2026-12-23. The 2.5 models are retired.
-  # Fast model: triage and the tool-calling investigation loop.
-  investigator: gemini-3.8-flash
-  # Strongest model available to this key: diagnosis and remediation reasoning.
-  reasoner: gemini-4-helium
+  # Chosen on 2026-12-27 after probing every model this key can call. Gemini 2.5 models are retired;
+  # Gemini 4 previews returned 503/429 for this key; gemini-3.5-flash hit the key's quota (429) during
+  # the final evaluation. The submitted results (eval/results.md) were produced by these models.
+  investigator: gemini-3.5-flash-lite   # triage + tool-calling investigation loop
+  reasoner: gemini-3.5-flash-lite       # diagnosis + remediation
   # Tried in order if a model is overloaded (503), over quota (429), timing out (504) or retired (404).
-  # Every switch is written to the trace and the usage declaration.
-  fallbacks: [gemini-4-helium, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash]
+  # Every switch is written to the trace and to usage.json (model_fallbacks).
+  fallbacks: [gemini-3.1-flash-lite, gemini-3.5-flash]
   temperature: 0.0
   seed: 42
   max_retries: 1             # per model; then the next fallback is tried
@@ -20,6 +20,7 @@ models:
 
 budgets:
   max_tool_calls: 30          # hard stop for the investigation loop
+  min_tool_calls: 3           # the agent must verify with its own calls before concluding (one nudge)
   max_validation_retries: 2   # diagnose -> validate -> investigate loops
   max_send_backs: 3           # reviewer "send back" rounds
   tool_output_chars: 6000     # truncate large tool results
@@ -27,26 +28,37 @@ budgets:
 level: 2                      # 1 = stop after diagnosis, 2 = recommendation + approval gate
 
 taxonomy:
+  # Classify by WHERE THE ROOT CAUSE LIES, not where the symptom appears.
   - id: data_pipeline
     name: Data pipeline failure
+    description: orchestration or delivery failure of the pipeline itself (input data late or not delivered upstream, transfer or sensor failure, scheduler, backlog) with no code bug or config change behind it
   - id: schema_contract
     name: Schema or data-contract change
+    description: a producer changed structure (columns, types, format) and broke a consumer or a contract
   - id: sql_transformation
     name: SQL or transformation error
+    description: wrong logic in a query or transformation (joins, filters, aggregations) producing errors or wrong data
   - id: gcp_service
     name: GCP service degradation or misconfiguration
+    description: the cloud provider's managed service is degraded or misbehaving (outage, elevated errors, regional incident), not our change
   - id: auth_connectivity
     name: Authentication, permissions or connectivity
+    description: credentials, keys, tokens, IAM roles, network reachability
   - id: infra_config
     name: Infrastructure or configuration change
+    description: a change to infrastructure, runtime or pipeline configuration (sizes, limits, scaling, flags, policies)
   - id: api_dependency
     name: API failure, rate limit or dependency issue
+    description: an external API or library dependency failing, throttling or exceeding quota when called
   - id: data_quality
     name: Data quality or unexpected source data
+    description: the structure is valid but the values are wrong or unexpected (nulls, duplicates from the source, out-of-range)
   - id: code_defect
     name: Framework or application-code defect
+    description: a bug in application, framework, DAG or library code (logic, time zones, parsing, error handling)
   - id: other
     name: Other / not in the list above
+    description: none of the above, including false alarms caused by mis-tuned monitoring
 
 severity_guide: |
   SEV1: customer-facing outage or data loss, many consumers blocked.

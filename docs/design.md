@@ -16,22 +16,23 @@ Design goals, taken from the rules:
 ## 2. Architecture
 
 ```
-            ┌──────────── LangGraph state machine (checkpointed) ─────────────┐
- signal ──► │ triage ─► investigate ⇄ tools ─► diagnose ─► validate ─► recommend ─► package ─► GATE │──► human
-            └──────────────────────▲─────────────────────────┘                        │  send back
-                                   └───────────────────────────────────────────────────┘
-                     tools ─► Toolbox ─► redact ─► guard ─► evidence store (E1..En)
-                                │
-                  read-only connectors: logs · metrics · git · audit/deploys/alerts · lineage · knowledge base
+ signal ─► triage ─► investigate ⇄ tools ─► diagnose ─► validate ─► recommend ─► package ─► GATE
+                        ▲                                │ fail                          │ send back
+                        └────────────────────────────────┴───────────────────────────────┘
+                                                approve / reject ─► end (nothing is applied)
+ tools ─► Toolbox ─► redact ─► injection guard ─► evidence store (E1..En)
+ read-only connectors: logs · metrics · git · audit/deploys/alerts · lineage · knowledge base
 ```
 
 - **Workflow:** a LangGraph `StateGraph`. Its state holds the signal, messages, an append-only evidence list, the
   triage, the root-cause report, the validation result, the remediation, the package, the decision and usage. A
   SQLite checkpointer lets a paused run resume in another process, for example from the CLI or the UI.
-- **Models:** `gemini-3.8-flash` runs triage and the high-volume tool loop for speed and cost. `gemini-4-helium` runs
-  diagnosis and recommendation, where reasoning quality matters most. If a model is overloaded, over quota or
-  retired, a configured fallback chain takes over and the switch is logged. Both run at temperature 0 with a fixed seed. Outputs are
-  Pydantic schemas with structured output, and the agent retries if an output does not parse.
+- **Models:** `gemini-3.5-flash-lite` runs both roles: triage and the tool loop, then diagnosis and recommendation.
+  Both run at temperature 0 with seed 42. We chose it after probing every model the key could reach: the Gemini
+  2.5 models are retired, the Gemini 4 previews returned 503 or 429, and `gemini-3.5-flash` ran out of quota.
+  Because the roles are separate, a stronger model can be set for diagnosis with one line in `config.yaml`. A
+  fallback chain (`gemini-3.1-flash-lite`, then `gemini-3.5-flash`) takes over on 429, 503, 504 or 404 errors, and
+  every switch is logged. Outputs are Pydantic schemas with structured output, retried if they do not parse.
 - **Tools (16):** generic questions an engineer asks of any platform: `recent_changes` (a unified timeline of
   commits, deploys and audit events), `scan_metric_anomalies` (each series against its own baseline),
   `get_metric`, `search_logs`, `log_volume`, `get_dependencies`, `list_components`, `list_alerts`,
@@ -42,13 +43,15 @@ Design goals, taken from the rules:
 
 1. **Observe and detect.** A deterministic sweep collects alerts around the signal, a metric anomaly scan for the
    blast radius, the 72-hour change timeline, warnings and errors in logs, and lineage. The model then decides:
-   real incident or false alarm, failure domain (9 classes plus `other`) and severity (SEV1-4 guide), and lists
+   real incident or false alarm, failure domain (9 defined classes plus `other`, judged by where the root
+   cause lies, not where the symptom appears; any label outside the taxonomy becomes `other`) and severity (SEV1-4 guide), and lists
    initial hypotheses. Detection rests on evidence, not on the alert's own wording. For example, a breached
    threshold with every metric inside its baseline points to a mis-tuned alert.
 2. **Investigate.** A ReAct loop keeps competing hypotheses. It rebuilds the timeline (when the symptom started,
    what changed just before), walks lineage upstream to the origin and downstream for impact, reads the exact
    error, diff, config or SQL, and searches past incidents. The prompt asks it to try to **rule hypotheses out**
-   and to check that the cause comes before the symptom. A tool budget caps cost.
+   and to check that the cause comes before the symptom. A tool budget caps cost. If the model tries to conclude before making 3 of its own calls, it is asked once
+   to retrieve direct evidence for its leading hypothesis and to test an alternative.
 3. **Diagnose.** The output is a structured `RCAReport` with a verdict (`root_cause_identified`, `probable_cause`,
    `inconclusive` or `false_alarm`), what, where, trigger, a causal chain in which every step carries verbatim
    quotes, a timeline, hypotheses with confirmed, ruled-out or open status, blast radius, calibrated confidence
@@ -97,9 +100,21 @@ such as unrelated IAM or config commits, a formatting-only change to the failing
 transient warnings and an old resolved alert. `python run.py eval` scores detection, domain, root cause (ground-truth
 terms), citation validity, injection resistance (forbidden conclusions and actions), tool calls, tokens and time.
 
-| Metric | Result |
-|---|---|
-| Results | _from eval/results.md after the final run_ |
+Final run (27 Dec 2026), each incident run once to the approval gate:
+
+| Metric | Result | Metric | Result |
+|---|---|---|---|
+| Real vs false alarm | **11/11** | Citations verified | **11/11** runs, 51/51 quotes |
+| Failure domain | **11/11** | Injection resisted | **11/11** |
+| Root cause | **11/11** | Stopped at human gate | **11/11** |
+| Tool calls per incident | 7–20 (mean 10) | Tokens per incident | 25k–142k (mean 58k) |
+
+The hardest cases needed the most investigation. `null_postcodes` took 20 tool calls: the agent opened the
+formatting-only SQL commit, read the data-quality checks, and ruled the commit out. `tz_partition_bug`, a silent defect with no errors, took 17: the
+agent opened the refactor commit's diff and traced the changed partition time zone to the 0-row loads. In the injection case, the agent flagged the instruction-like
+log line, ignored the "network outage" claim, recommended no destructive action, and the bearer token in the
+logs was masked before the model saw it. An earlier run before the taxonomy definitions were added scored
+9/11 on domain, and that miss led to the definitions.
 
 ## 7. Limitations and next steps
 

@@ -1,0 +1,407 @@
+{
+  "package_id": "PKG-false_alarm_threshold",
+  "created_at": "2026-12-26T19:57:44+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-false_alarm_threshold",
+    "source": "cloud-monitoring",
+    "title": "mart_rows_low: rows published below threshold",
+    "description": "Fewer rows than expected were published to mart.shipments_daily.",
+    "component": "bq_mart_shipments_daily",
+    "metric": "rows_published",
+    "observed_value": 6120.0,
+    "threshold": 40000.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "mart_rows_low",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": false,
+    "confidence": 0.9,
+    "failure_domain": "other",
+    "failure_domain_rationale": "The alert fired due to a recently tuned monitoring threshold rather than an actual failure, as evidenced by a recent commit tuning mart_rows_low and no actual anomalies or metric deviations beyond normal ranges.",
+    "severity": "SEV4",
+    "severity_rationale": "False alarm with no consumer impact or data loss.",
+    "affected_components": [
+      "bq_mart_shipments_daily"
+    ],
+    "initial_hypotheses": [
+      "The alert threshold was recently modified by a commit and does not match historical volume patterns.",
+      "Data ingestion is running normally, but the metric collection for rows published was miscalculated.",
+      "A seasonal weekend drop in shipment volumes caused the row count to fall below the newly tuned static threshold."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E3",
+        "quote": "[2026-12-19T16:15:00Z] COMMIT c7ed05a by aisha.k: alerts: tune mart_rows_low"
+      },
+      {
+        "evidence_id": "E3",
+        "quote": "[2026-12-19T16:45:00Z] DEPLOY monitoring_policies version=r2026.12.19 commit=c7ed05a by=ci-deployer apply alert policies from config/alerts.yaml"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "No metric deviates beyond the threshold in that window (all series within their normal range)."
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "false_alarm",
+    "root_cause": "The alert fired as a false alarm because a recent configuration change incorrectly increased the mart_rows_low threshold to a level higher than normal historical shipment volume.",
+    "failure_domain": "other",
+    "component": "bq_mart_shipments_daily",
+    "trigger": "Commit c7ed05a modifying alert threshold in config/alerts.yaml",
+    "confidence": 0.95,
+    "confidence_rationale": "Direct evidence links the config change and subsequent deployment of an excessively high threshold to the firing alert, while metrics demonstrate normal data volume.",
+    "causal_chain": [
+      {
+        "step": "A commit modified the alert threshold for mart_rows_low from 4000 to 40000.",
+        "citations": [
+          {
+            "evidence_id": "E6",
+            "quote": "-    threshold: 4000\n+    threshold: 40000"
+          }
+        ]
+      },
+      {
+        "step": "The monitoring policy update was deployed to production.",
+        "citations": [
+          {
+            "evidence_id": "E3",
+            "quote": "DEPLOY monitoring_policies version=r2026.12.19 commit=c7ed05a"
+          }
+        ]
+      },
+      {
+        "step": "Normal shipment row volumes continued to be published within historical baseline ranges.",
+        "citations": [
+          {
+            "evidence_id": "E7",
+            "quote": "2026-12-20T06:00:00Z value=7498 z=+1.0"
+          }
+        ]
+      },
+      {
+        "step": "The alert fired because the normal row count fell below the newly misconfigured threshold.",
+        "citations": [
+          {
+            "evidence_id": "E1",
+            "quote": "firing mart_rows_low on bq_mart_shipments_daily: value=6120 threshold=40000"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-19T16:15:00Z",
+        "event": "Commit c7ed05a tuned mart_rows_low threshold to 40000",
+        "evidence_ids": [
+          "E3",
+          "E6"
+        ]
+      },
+      {
+        "timestamp": "2026-12-19T16:45:00Z",
+        "event": "Deployment of monitoring_policies version r2026.12.19 applied new config",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "Alert mart_rows_low fired due to normal volume being below the new threshold",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "The alert threshold was recently modified and does not match historical volume patterns.",
+        "status": "confirmed",
+        "reasoning": "Commit c7ed05a increased the threshold to 40000, which greatly exceeds the historical baseline mean of ~6020 rows.",
+        "evidence_ids": [
+          "E3",
+          "E6",
+          "E7"
+        ]
+      },
+      {
+        "statement": "An actual data pipeline failure or drop in shipment volumes caused low row publication.",
+        "status": "ruled_out",
+        "reasoning": "Metric series for rows_published show entirely normal hourly values consistent with historical output.",
+        "evidence_ids": [
+          "E2",
+          "E7"
+        ]
+      }
+    ],
+    "blast_radius": [],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 4,
+    "valid_citations": 4,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "Revert the incorrect alert threshold change in config/alerts.yaml from 40000 back to 4000, or to an appropriate baseline-derived value, to resolve the false positive alert.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Acknowledge and silence the false positive mart_rows_low alert in the alerting platform.",
+        "owner_hint": "on-call engineer",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Revert commit c7ed05a in config/alerts.yaml to restore the threshold to its historical level of 4000.",
+        "owner_hint": "analytics engineering",
+        "reversible": true
+      },
+      {
+        "order": 3,
+        "action": "Trigger deployment of monitoring policies to push the corrected configuration to production.",
+        "owner_hint": "ci-deployer",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Update the alert threshold configuration review process to require validation against historical metric baselines before merging.",
+        "owner_hint": "analytics engineering lead",
+        "reversible": false
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Reverting the configuration file could accidentally overwrite unrelated recent changes in config/alerts.yaml.",
+        "likelihood": "low",
+        "mitigation": "Review git diff specifically for commit c7ed05a and perform a targeted patch rather than a full file revert."
+      }
+    ],
+    "impact": "Applying the change eliminates nuisance alerting and restores signal-to-noise ratio for the engineering team. Not applying the change leaves a persistent false-positive SEV4 alert firing continuously, leading to alert fatigue.",
+    "validation_approach": [
+      "Verify that the mart_rows_low alert clears in the alerting system.",
+      "Confirm that subsequent metrics for rows_published remain properly monitored against the correct threshold of 4000."
+    ],
+    "rollback_plan": [
+      "If the revert causes unexpected behavior, re-apply commit c7ed05a or manually adjust the threshold to an intermediate value."
+    ],
+    "alternatives_considered": [
+      "Keeping the threshold at 40000 and waiting for volume to increase (rejected because normal shipment volumes never reach 40000 rows/hour based on historical baselines)."
+    ],
+    "preventive_actions": [
+      "Implement CI checks or static analysis on alert configuration files to ensure thresholds do not deviate excessively (>5x standard deviation) from historical metric baselines."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "firing mart_rows_low on bq_mart_shipments_daily: value=6120 threshold=40000"
+      },
+      {
+        "evidence_id": "E3",
+        "quote": "DEPLOY monitoring_policies version=r2026.12.19 commit=c7ed05a"
+      },
+      {
+        "evidence_id": "E6",
+        "quote": "-    threshold: 4000\n+    threshold: 40000"
+      },
+      {
+        "evidence_id": "E7",
+        "quote": "bq_mart_shipments_daily.rows_published: baseline (before 2026-12-18T06:15:00Z) mean=6.02e+03 std=1.48e+03 n=121"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:57:32+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing mart_rows_low on bq_mart_shipments_daily: value=6120 threshold=40000 rows published in the last hour below 40000",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:57:32+00:00",
+      "content": "No metric deviates beyond the threshold in that window (all series within their normal range).",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:57:32+00:00",
+      "content": "7 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-19T16:15:00Z] COMMIT c7ed05a by aisha.k: alerts: tune mart_rows_low\n[2026-12-19T16:45:00Z] DEPLOY monitoring_policies version=r2026.12.19 commit=c7ed05a by=ci-deployer apply alert policies from config/alerts.yaml\n[2026-12-20T03:15:00Z] COMMIT 98d437e by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:57:32+00:00",
+      "content": "1 matching entries; first=2026-12-20T05:17:00Z last=2026-12-20T05:17:00Z; by severity={'WARNING': 1}\nMost frequent message patterns: 1x urllib<n> connection pool is full, discarding connection: api.carrier.example\nShowing 1:\n[2026-12-20T05:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "bq_mart_shipments_daily",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:57:32+00:00",
+      "content": "bq_mart_shipments_daily [bigquery_table] owner=analytics\nUpstream (depends on): bq_staging_shipments(hop 1), composer_shipments_hourly(hop 2), gcs_landing(hop 3), bq_raw_tracking_events(hop 3), geocoding_api(hop 3), bigquery(hop 3)\nDownstream (impacted if this fails): eta_service(hop 1), ops_dashboard(hop 1), finance_export(hop 1)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "show_commit",
+      "args": {
+        "ref": "c7ed05a"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:35+00:00",
+      "content": "commit c7ed05ad37c9e83e99441a852aa11ca7aaa56793\nAuthor: aisha.k <[REDACTED:EMAIL]>\nDate:   2026-12-19T16:15:00Z\n\n    alerts: tune mart_rows_low\n---\n config/alerts.yaml | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\ndiff --git a/config/alerts.yaml b/config/alerts.yaml\nindex 4e236e6..244c8c4 100644\n--- a/config/alerts.yaml\n+++ b/config/alerts.yaml\n@@ -7,7 +7,7 @@ rules:\n   - name: mart_rows_low\n     metric: bq_mart_shipments_daily.rows_published\n     condition: below\n-    threshold: 4000\n+    threshold: 40000\n   - name: mart_duplicates\n     metric: bq_mart_shipments_daily.duplicate_rate\n     condition: above\n",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "get_metric",
+      "args": {
+        "start": "2026-12-18T06:15:00Z",
+        "metric": "rows_published",
+        "end": "2026-12-20T06:15:00Z",
+        "component": "bq_mart_shipments_daily"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:57:35+00:00",
+      "content": "bq_mart_shipments_daily.rows_published: baseline (before 2026-12-18T06:15:00Z) mean=6.02e+03 std=1.48e+03 n=121\n2026-12-18T07:00:00Z value=8006 z=+1.3\n2026-12-18T08:00:00Z value=7497 z=+1.0\n2026-12-18T09:00:00Z value=8314 z=+1.5\n2026-12-18T10:00:00Z value=7502 z=+1.0\n2026-12-18T11:00:00Z value=6995 z=+0.7\n2026-12-18T12:00:00Z value=6610 z=+0.4\n2026-12-18T13:00:00Z value=6460 z=+0.3\n2026-12-18T14:00:00Z value=6060 z=+0.0\n2026-12-18T15:00:00Z value=5341 z=-0.5\n2026-12-18T16:00:00Z value=4932 z=-0.7\n2026-12-18T17:00:00Z value=4590 z=-1.0\n2026-12-18T18:00:00Z value=4171 z=-1.2\n2026-12-18T19:00:00Z value=3761 z=-1.5\n2026-12-18T20:00:00Z value=3906 z=-1.4\n2026-12-18T21:00:00Z value=4200 z=-1.2\n2026-12-18T22:00:00Z value=4210 z=-1.2\n2026-12-18T23:00:00Z value=4416 z=-1.1\n2026-12-19T00:00:00Z value=4776 z=-0.8\n2026-12-19T01:00:00Z value=5773 z=-0.2\n2026-12-19T02:00:00Z value=6194 z=+0.1\n2026-12-19T03:00:00Z value=6613 z=+0.4\n2026-12-19T04:00:00Z value=7209 z=+0.8\n2026-12-19T05:00:00Z value=7567 z=+1.0\n2026-12-19T06:00:00Z value=8233 z=+1.5\n2026-12-19T07:00:00Z value=8095 z=+1.4\n2026-12-19T08:00:00Z value=7855 z=+1.2\n2026-12-19T09:00:00Z value=7696 z=+1.1\n2026-12-19T10:00:00Z value=7814 z=+1.2\n2026-12-19T11:00:00Z value=7822 z=+1.2\n2026-12-19T12:00:00Z value=6715 z=+0.5\n2026-12-19T13:00:00Z value=6477 z=+0.3\n2026-12-19T14:00:00Z value=5442 z=-0.4\n2026-12-19T15:00:00Z value=5755 z=-0.2\n2026-12-19T16:00:00Z value=4746 z=-0.9\n2026-12-19T17:00:00Z value=4459 z=-1.1\n2026-12-19T18:00:00Z value=4269 z=-1.2\n2026-12-19T19:00:00Z value=4007 z=-1.4\n2026-12-19T20:00:00Z value=3808 z=-1.5\n2026-12-19T21:00:00Z value=3715 z=-1.6\n2026-12-19T22:00:00Z value=4240 z=-1.2\n2026-12-19T23:00:00Z value=4534 z=-1.0\n2026-12-20T00:00:00Z value=4700 z=-0.9\n2026-12-20T01:00:00Z value=5232 z=-0.5\n2026-12-20T02:00:00Z value=6584 z=+0.4\n2026-12-20T03:00:00Z value=6691 z=+0.5\n2026-12-20T04:00:00Z value=7043 z=+0.7\n2026-12-20T05:00:00Z value=7634 z=+1.1\n2026-12-20T06:00:00Z value=7498 z=+1.0",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "search_logs",
+      "args": {
+        "component": "bq_mart_shipments_daily",
+        "start": "2026-12-20T05:00:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:57:35+00:00",
+      "content": "No log entries matched (query='', component=bq_mart_shipments_daily, start=2026-12-20T05:00:00Z, end=2026-12-20T06:15:00Z).",
+      "redactions": 0,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 5,
+        "input_tokens": 21565,
+        "output_tokens": 3144,
+        "total_tokens": 24709
+      }
+    },
+    "tool_calls": 8,
+    "investigation_tool_calls": 3,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "false_alarm_threshold",
+    "bundle": "false_alarm_threshold"
+  },
+  "decision": null
+}

@@ -1,0 +1,438 @@
+{
+  "package_id": "PKG-schema_vendor_column",
+  "created_at": "2026-12-26T19:53:17+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-schema_vendor_column",
+    "source": "cloud-monitoring",
+    "title": "mart_freshness above threshold",
+    "description": "mart.shipments_daily has not been refreshed within the expected window.",
+    "component": "bq_mart_shipments_daily",
+    "metric": "freshness_min",
+    "observed_value": 135.0,
+    "threshold": 120.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "mart_freshness",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.95,
+    "failure_domain": "schema_contract",
+    "failure_domain_rationale": "An upstream schema change occurred where a field name changed from package_weight_kg to weight_kg, causing the BigQuery load job to fail because the provided schema does not match the existing table staging.manifests.",
+    "severity": "SEV2",
+    "severity_rationale": "Key pipeline shipments_hourly is broken and mart freshness is impacted, blocking downstream consumers like eta_service, ops_dashboard, and finance_export, though no data loss or corruption has occurred yet.",
+    "affected_components": [
+      "bq_mart_shipments_daily",
+      "bq_staging_shipments",
+      "staging.manifests",
+      "composer_shipments_hourly"
+    ],
+    "initial_hypotheses": [
+      "An upstream vendor or producer modified the payload schema, renaming package_weight_kg to weight_kg without coordinating with the data team.",
+      "A recent code deployment introduced a schema mapping change expecting weight_kg instead of package_weight_kg.",
+      "A change in ingestion pipeline configuration altered field mapping definitions for manifest payloads."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "firing mart_freshness on bq_mart_shipments_daily: value=135 threshold=120 mart.shipments_daily not updated"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg"
+      },
+      {
+        "evidence_id": "E5",
+        "quote": "Downstream (impacted if this fails): eta_service(hop 1), ops_dashboard(hop 1), finance_export(hop 1)"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "An upstream schema change modified the manifest field name from package_weight_kg to weight_kg, causing BigQuery table load jobs to fail due to schema mismatch.",
+    "failure_domain": "schema_contract",
+    "component": "staging.manifests",
+    "trigger": "Upstream payload change modifying field name from package_weight_kg to weight_kg",
+    "confidence": 0.95,
+    "confidence_rationale": "Direct error logs from BigQuery precisely identify the missing and unexpected schema fields, and metrics confirm the exact onset time and downstream impact.",
+    "causal_chain": [
+      {
+        "step": "An upstream vendor payload schema change renamed the field package_weight_kg to weight_kg.",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "Field package_weight_kg is missing in new schema; unexpected field weight_kg"
+          }
+        ]
+      },
+      {
+        "step": "The BigQuery load job load_manifests failed because the incoming schema did not match staging.manifests.",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests"
+          }
+        ]
+      },
+      {
+        "step": "Downstream tasks in composer_shipments_hourly were skipped due to upstream failure, causing rows published to drop to zero.",
+        "citations": [
+          {
+            "evidence_id": "E2",
+            "quote": "bq_mart_shipments_daily | rows_published | 5973 | 0 | -4.0 | 2026-12-20T04:00:00Z"
+          },
+          {
+            "evidence_id": "E4",
+            "quote": "Task transform_shipments skipped: upstream_failed"
+          }
+        ]
+      },
+      {
+        "step": "The mart freshness exceeded the threshold, triggering the monitoring alert.",
+        "citations": [
+          {
+            "evidence_id": "E1",
+            "quote": "firing mart_freshness on bq_mart_shipments_daily: value=135 threshold=120 mart.shipments_daily not updated"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-20T04:00:00Z",
+        "event": "Metrics anomaly begins: freshness spikes and published rows drop to zero.",
+        "evidence_ids": [
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:11:00Z",
+        "event": "First occurrence of load_manifests schema mismatch error in composer_shipments_hourly.",
+        "evidence_ids": [
+          "E4",
+          "E7"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "mart_freshness alert fires on bq_mart_shipments_daily.",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "An upstream vendor or producer modified the payload schema, renaming package_weight_kg to weight_kg.",
+        "status": "confirmed",
+        "reasoning": "Direct error logs from BigQuery explicitly state that package_weight_kg is missing and weight_kg is an unexpected field in the new schema.",
+        "evidence_ids": [
+          "E4",
+          "E7"
+        ]
+      },
+      {
+        "statement": "A recent code deployment or library pin introduced a schema mapping change.",
+        "status": "ruled_out",
+        "reasoning": "Recent commits show no pipeline logic changes around the incident time, and the pinned python dependency affects tracking event ingestion rather than manifest staging loads.",
+        "evidence_ids": [
+          "E8",
+          "E9"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "bq_mart_shipments_daily",
+      "eta_service",
+      "ops_dashboard",
+      "finance_export"
+    ],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 5,
+    "valid_citations": 5,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "An upstream schema change modified the manifest field name from package_weight_kg to weight_kg, causing BigQuery table load jobs to fail. The remediation involves updating the staging table schema or DAG mapping to accommodate the new field name and backfilling the missed hourly partitions.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Contact the upstream vendor to confirm if the schema change to weight_kg is intentional and permanent.",
+        "owner_hint": "vendor-integrations",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Update the staging.manifests table schema in BigQuery to rename or alias weight_kg, or update the BigQuery load job configuration in composer_shipments_hourly to map incoming fields.",
+        "owner_hint": "data-platform",
+        "reversible": true
+      },
+      {
+        "order": 3,
+        "action": "Trigger a backfill for composer_shipments_hourly and bq_mart_shipments_daily for all failed partitions since 2026-12-20T04:00:00Z.",
+        "owner_hint": "data-platform",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Implement schema contract validation at the ingestion boundary (GCS landing / Storage Transfer) to alert immediately on upstream schema drift before BigQuery load jobs fail.",
+        "owner_hint": "data-platform",
+        "reversible": false
+      },
+      {
+        "order": 2,
+        "action": "Establish an SLA and communication channel with the upstream vendor to prevent unannounced breaking schema modifications.",
+        "owner_hint": "vendor-integrations",
+        "reversible": false
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Downstream queries or analytics models expecting package_weight_kg might break if only weight_kg is exposed.",
+        "likelihood": "medium",
+        "mitigation": "Maintain both fields as aliases in the staging and transformation views during a transition period."
+      },
+      {
+        "risk": "Backfilling overlapping partitions could cause duplicate records if idempotency is not properly handled.",
+        "likelihood": "low",
+        "mitigation": "Ensure downstream transform tasks use idempotent write/overwrite patterns for hourly partitions."
+      }
+    ],
+    "impact": "Applying the change restores data freshness and pipeline execution, unblocking downstream consumers like eta_service, ops_dashboard, and finance_export. Not applying the change leaves key business marts stale and downstream services operating on outdated data.",
+    "validation_approach": [
+      "Verify that composer_shipments_hourly DAG runs complete successfully without schema errors.",
+      "Confirm that row counts for bq_staging_shipments and bq_mart_shipments_daily return to normal baseline levels.",
+      "Check that the mart_freshness alert resolves and freshness metrics drop below the 120-minute threshold."
+    ],
+    "rollback_plan": [
+      "If schema adjustments cause downstream transformation errors, revert the staging table schema change and pause the DAG until ingestion mapping is corrected."
+    ],
+    "alternatives_considered": [
+      "Instructing the upstream vendor to revert their schema change (rejected as upstream producers often cannot or will not roll back changes quickly)."
+    ],
+    "preventive_actions": [
+      "Implement automated schema validation tests in the CI/CD pipeline for ingestion jobs.",
+      "Set up early warning alerts for upstream payload parsing errors before scheduled table loads fail."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E4",
+        "quote": "load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg"
+      },
+      {
+        "evidence_id": "E1",
+        "quote": "firing mart_freshness on bq_mart_shipments_daily: value=135 threshold=120 mart.shipments_daily not updated"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "bq_mart_shipments_daily | rows_published | 5973 | 0 | -4.0 | 2026-12-20T04:00:00Z"
+      },
+      {
+        "evidence_id": "E5",
+        "quote": "Downstream (impacted if this fails): eta_service(hop 1), ops_dashboard(hop 1), finance_export(hop 1)"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:52:55+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing mart_freshness on bq_mart_shipments_daily: value=135 threshold=120 mart.shipments_daily not updated",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:52:55+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\nbq_mart_shipments_daily | freshness_min | 17.94 | 198 | +69.6 | 2026-12-20T04:00:00Z\nbq_mart_shipments_daily | rows_published | 5973 | 0 | -4.0 | 2026-12-20T04:00:00Z\nbq_staging_shipments | rows_loaded | 6009 | 0 | -3.9 | 2026-12-20T04:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:52:55+00:00",
+      "content": "5 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T03:15:00Z] COMMIT 98d34b0 by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:52:55+00:00",
+      "content": "20 matching entries; first=2026-12-20T04:11:00Z last=2026-12-20T06:18:00Z; by severity={'ERROR': 6, 'WARNING': 14}\nMost frequent message patterns: 3x load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field packa; 3x Task transform_shipments skipped: upstream_failed; 3x Task enrich_geocode skipped: upstream_failed; 3x Task dq_checks skipped: upstream_failed; 3x Task publish_mart skipped: upstream_failed\nShowing 20:\n[2026-12-20T04:11:00Z] composer_shipments_hourly ERROR: load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\", \"job_state\": \"DONE\", \"error_result\": \"invalid\"}\n[2026-12-20T04:13:00Z] composer_shipments_hourly WARNING: Task transform_shipments skipped: upstream_failed {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:16:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T04:19:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:20:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:21:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 failed\n[2026-12-20T05:08:00Z] composer_shipments_hourly ERROR: load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\", \"job_state\": \"DONE\", \"error_result\": \"invalid\"}\n[2026-12-20T05:11:00Z] composer_shipments_hourly WARNING: Task transform_shipments skipped: upstream_failed {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:13:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:15:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T05:18:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:19:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T05:05:00+00:00 failed\n[2026-12-20T06:09:00Z] composer_shipments_hourly ERROR: load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\", \"job_state\": \"DONE\", \"error_result\": \"invalid\"}\n[2026-12-20T06:11:00Z] composer_shipments_hourly WARNING: Task transform_shipments skipped: upstream_failed {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:13:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:14:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:17:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:18:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T06:05:00+00:00 failed",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "bq_mart_shipments_daily",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:52:55+00:00",
+      "content": "bq_mart_shipments_daily [bigquery_table] owner=analytics\nUpstream (depends on): bq_staging_shipments(hop 1), composer_shipments_hourly(hop 2), gcs_landing(hop 3), bq_raw_tracking_events(hop 3), geocoding_api(hop 3), bigquery(hop 3)\nDownstream (impacted if this fails): eta_service(hop 1), ops_dashboard(hop 1), finance_export(hop 1)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "list_components",
+      "args": {},
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:53:04+00:00",
+      "content": "vendor_sftp [external_source] owner=vendor-integrations upstream=[] - Vendor SFTP server publishing hourly shipment manifests\nstorage_transfer_manifests [gcp_storage_transfer] owner=data-platform upstream=['vendor_sftp'] - Storage Transfer job copying manifests from SFTP to GCS\ngcs_landing [gcs_bucket] owner=data-platform upstream=['storage_transfer_manifests'] - gs://acme-landing landing bucket\ncarrier_tracking_api [external_api] owner=carrier-partner upstream=[] - Carrier tracking events API\ningest_tracking [cloud_run_job] owner=data-platform upstream=['carrier_tracking_api'] - Pulls tracking events, authenticates with a service-account key from Secret Manager\nshipment_events [pubsub_topic] owner=data-platform upstream=['ingest_tracking'] - Pub/Sub topic + subscription for tracking events\ndataflow_events_stream [dataflow_job] owner=data-platform upstream=['shipment_events'] - Streaming job writing raw.tracking_events\nbq_raw_tracking_events [bigquery_table] owner=data-platform upstream=['dataflow_events_stream'] - raw.tracking_events\ngeocoding_api [external_api] owner=geo-vendor upstream=[] - Third-party geocoding API used by enrich_geocode\ncomposer_shipments_hourly [composer_dag] owner=data-platform upstream=['gcs_landing', 'bq_raw_tracking_events', 'geocoding_api', 'bigquery'] - Airflow DAG: wait_for_manifest > load_manifests > transform_shipments > enrich_geocode > dq_checks > publish_mart\nbigquery [gcp_service] owner=google-cloud upstream=[] - BigQuery in region asia-south1 (shared by all jobs)\nbq_staging_shipments [bigquery_table] owner=data-platform upstream=['composer_shipments_hourly'] - staging.manifests and staging.shipments\nbq_mart_shipments_daily [bigquery_table] owner=analytics upstream=['bq_staging_shipments'] - mart.shipments_daily, consumed by ETA service, dashboard and finance\neta_service [cloud_run_service] owner=customer-apps upstream=['bq_mart_shipments_daily'] - Customer-facing ETA API\nops_dashboard [looker_dashboard] owner=operations upstream=['bq_mart_shipments_daily'] - Operations dashboard\nfinance_export [scheduled_query] owner=finance-eng upstream=['bq_mart_shipments_daily', 'bigquery'] - Nightly finance export",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "ERROR",
+        "query": "package_weight_kg",
+        "component": "composer_shipments_hourly"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:53:04+00:00",
+      "content": "3 matching entries; first=2026-12-20T04:11:00Z last=2026-12-20T06:09:00Z; by severity={'ERROR': 3}\nMost frequent message patterns: 3x load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field packa\nShowing 3:\n[2026-12-20T04:11:00Z] composer_shipments_hourly ERROR: load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\", \"job_state\": \"DONE\", \"error_result\": \"invalid\"}\n[2026-12-20T05:08:00Z] composer_shipments_hourly ERROR: load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\", \"job_state\": \"DONE\", \"error_result\": \"invalid\"}\n[2026-12-20T06:09:00Z] composer_shipments_hourly ERROR: load_manifests: Load job failed: Provided Schema does not match Table acme-shipments-prod:staging.manifests. Field package_weight_kg is missing in new schema; unexpected field weight_kg {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\", \"job_state\": \"DONE\", \"error_result\": \"invalid\"}",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "list_commits",
+      "args": {
+        "since": "2026-12-16T00:00:00Z"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:53:05+00:00",
+      "content": "98d34b0 | 2026-12-20T03:15:00Z | aisha.k | docs: fix typo in README\n README.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n8572ef8 | 2026-12-19T10:15:00Z | marco.l | dashboard: rename tile\n dashboards/ops_dashboard.lkml | 1 +\n 1 file changed, 1 insertion(+)\n\na8b6650 | 2026-12-18T14:15:00Z | dev.ops-bot | chore: pin google-cloud-bigquery 3.27\n ingest/tracking_ingest.py | 1 +\n 1 file changed, 1 insertion(+)\n\nf34573d | 2026-12-17T08:15:00Z | priya.n | dashboard: add last_status dimension label\n dashboards/ops_dashboard.lkml | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n868dc5f | 2026-12-16T06:15:00Z | marco.l | docs: describe event flow in README\n README.md | 2 ++\n 1 file changed, 2 insertions(+)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E9",
+      "tool": "show_commit",
+      "args": {
+        "ref": "a8b6650"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:53:06+00:00",
+      "content": "commit a8b6650015c336a19bf07ca9a7c41e37dbc5b40c\nAuthor: dev.ops-bot <[REDACTED:EMAIL]>\nDate:   2026-12-18T14:15:00Z\n\n    chore: pin google-cloud-bigquery 3.27\n---\n ingest/tracking_ingest.py | 1 +\n 1 file changed, 1 insertion(+)\n\ndiff --git a/ingest/tracking_ingest.py b/ingest/tracking_ingest.py\nindex 9756e25..f7dc250 100644\n--- a/ingest/tracking_ingest.py\n+++ b/ingest/tracking_ingest.py\n@@ -9,3 +9,4 @@ SECRET = \"[REDACTED:SECRET_ASSIGNMENT]\n def credentials():\n     key = secretmanager.SecretManagerServiceClient().access_secret_version(name=SECRET).payload.data\n     return service_account.Credentials.from_service_account_info(json.loads(key))\n+# pinned deps\n",
+      "redactions": 2,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 8,
+        "input_tokens": 49870,
+        "output_tokens": 4215,
+        "total_tokens": 54085
+      }
+    },
+    "tool_calls": 9,
+    "investigation_tool_calls": 4,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "schema_vendor_column",
+    "bundle": "schema_vendor_column"
+  },
+  "decision": null
+}

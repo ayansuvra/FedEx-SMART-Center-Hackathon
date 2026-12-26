@@ -5,7 +5,8 @@ Decide:
 - is_real_incident: is this a genuine incident, or a false alarm (noise, expected behaviour, planned
   maintenance, a mis-tuned threshold, a known seasonal pattern, a duplicate)? Base this on evidence, not on
   the alert's own wording.
-- failure_domain: the single best id from this taxonomy (use "other" if none fits):
+- failure_domain: the single best id from this taxonomy, judged by where the likely ROOT CAUSE lies, not where
+  the symptom appears (use "other" if none fits):
 {taxonomy}
 - severity, using this guide:
 {severity_guide}

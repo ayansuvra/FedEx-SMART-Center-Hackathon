@@ -1,0 +1,477 @@
+{
+  "package_id": "PKG-sql_join_duplicates",
+  "created_at": "2026-12-26T19:53:37+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-sql_join_duplicates",
+    "source": "cloud-monitoring",
+    "title": "shipments_hourly DAG failing",
+    "description": "Composer DAG shipments_hourly reported failed task instances.",
+    "component": "composer_shipments_hourly",
+    "metric": "task_failures",
+    "observed_value": 1.0,
+    "threshold": 0.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "composer_task_failures",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.95,
+    "failure_domain": "sql_transformation",
+    "failure_domain_rationale": "A recent commit (01ea74c) modified the tracking join logic in transform_shipments right before failures started, causing data quality checks to fail due to duplicate shipment_id values.",
+    "severity": "SEV2",
+    "severity_rationale": "The key shipments pipeline is failing hourly, blocking downstream tables (bq_mart_shipments_daily) and dependent services, but no complete data loss has occurred.",
+    "affected_components": [
+      "composer_shipments_hourly",
+      "bq_mart_shipments_daily",
+      "transform_shipments"
+    ],
+    "initial_hypotheses": [
+      "A recent code change in commit 01ea74c introduced a Cartesian product or duplicate-producing join in transform_shipments.",
+      "Upstream event streaming ingestion started duplicating event records around 2026-12-20T03:00:00Z.",
+      "A schema change or table modification in BigQuery altered join cardinality."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E3",
+        "quote": "[2026-12-20T02:15:00Z] COMMIT 01ea74c by jon.b: perf: simplify tracking join in transform_shipments"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "[2026-12-20T03:15:00Z] composer_shipments_hourly ERROR: dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14829)"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "bq_mart_shipments_daily | rows_published | 5995 | 0 | -3.9 | 2026-12-20T03:00:00Z"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "Commit 01ea74c removed the `t.is_latest = TRUE` filter from the tracking join in `transform_shipments.sql`, causing a Cartesian product of historical tracking events that generated thousands of duplicate `shipment_id` records and triggered data quality assertion failures.",
+    "failure_domain": "sql_transformation",
+    "component": "transform_shipments",
+    "trigger": "Commit 01ea74c deployment in composer_shipments_hourly",
+    "confidence": 0.95,
+    "confidence_rationale": "Direct evidence links the exact commit removing the latest filter to the exact onset of duplicate shipment_id assertion failures and downstream publishing halts.",
+    "causal_chain": [
+      {
+        "step": "Commit 01ea74c removed the is_latest condition from the SQL join logic.",
+        "citations": [
+          {
+            "evidence_id": "E3",
+            "quote": "COMMIT 01ea74c by jon.b: perf: simplify tracking join in transform_shipments"
+          },
+          {
+            "evidence_id": "E6",
+            "quote": "- AND t.is_latest = TRUE"
+          }
+        ]
+      },
+      {
+        "step": "The DAG was deployed with this faulty change and executed its scheduled run.",
+        "citations": [
+          {
+            "evidence_id": "E3",
+            "quote": "DEPLOY composer_shipments_hourly version=v1.42.0 commit=01ea74c"
+          },
+          {
+            "evidence_id": "E4",
+            "quote": "scheduled__2026-12-20T03:05:00+00:00 failed"
+          }
+        ]
+      },
+      {
+        "step": "Joining multiple historical events per shipment produced duplicate IDs, failing data quality assertions.",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14829)"
+          }
+        ]
+      },
+      {
+        "step": "Downstream publishing tasks were skipped, dropping published rows and spiking freshness metrics.",
+        "citations": [
+          {
+            "evidence_id": "E2",
+            "quote": "bq_mart_shipments_daily | rows_published | 5995 | 0 | -3.9 | 2026-12-20T03:00:00Z"
+          },
+          {
+            "evidence_id": "E4",
+            "quote": "Task publish_mart skipped: upstream_failed"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-18T14:15:00Z",
+        "event": "Dependency pin google-cloud-bigquery 3.27 introduced",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-19T00:15:00Z",
+        "event": "BigQuery dataset patch adding analyst READER group",
+        "evidence_ids": [
+          "E3",
+          "E9"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T02:15:00Z",
+        "event": "Commit 01ea74c created for transform_shipments simplification",
+        "evidence_ids": [
+          "E3",
+          "E6"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T02:35:00Z",
+        "event": "Composer DAG shipments_hourly deployed with commit 01ea74c",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T03:00:00Z",
+        "event": "Metrics anomaly detected: bq_mart_shipments_daily rows_published drops to 0",
+        "evidence_ids": [
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T03:15:00Z",
+        "event": "First dq_checks assertion failure logged for duplicate shipment_id",
+        "evidence_ids": [
+          "E1",
+          "E4"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "Composer task failure alert fires",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "A recent code change in commit 01ea74c introduced a duplicate-producing join in transform_shipments.",
+        "status": "confirmed",
+        "reasoning": "Commit diff shows removal of `t.is_latest = TRUE`, and data quality error logs confirm thousands of duplicate shipment IDs starting immediately after deployment.",
+        "evidence_ids": [
+          "E3",
+          "E4",
+          "E6"
+        ]
+      },
+      {
+        "statement": "Upstream event streaming ingestion started duplicating event records around 2026-12-20T03:00:00Z.",
+        "status": "ruled_out",
+        "reasoning": "Upstream tracking events naturally contain historical records; the explicit removal of the `is_latest` filter directly accounts for why historical duplicates were suddenly joined.",
+        "evidence_ids": [
+          "E6",
+          "E7",
+          "E8"
+        ]
+      },
+      {
+        "statement": "A schema change or table modification in BigQuery altered join cardinality or dataset permissions.",
+        "status": "ruled_out",
+        "reasoning": "Audit logs show the BigQuery patch only added a READER group for analysts, which has no impact on query logic or transformation row counts.",
+        "evidence_ids": [
+          "E3",
+          "E9"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "bq_staging_shipments",
+      "bq_mart_shipments_daily",
+      "eta_service",
+      "ops_dashboard",
+      "finance_export"
+    ],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 7,
+    "valid_citations": 7,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "Revert commit 01ea74c which removed the `t.is_latest = TRUE` filter in `transform_shipments.sql`, causing a Cartesian product of historical tracking events, duplicate shipment IDs, and downstream assertion failures.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Revert commit 01ea74c in the repository to restore `AND t.is_latest = TRUE` in `sql/transform_shipments.sql`.",
+        "owner_hint": "data-platform / jon.b",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Trigger a hotfix deployment of `composer_shipments_hourly` with the reverted SQL change.",
+        "owner_hint": "ci-deployer",
+        "reversible": true
+      },
+      {
+        "order": 3,
+        "action": "Clear failed DAG runs and backfill/re-run the affected partitions starting from 2026-12-20T03:00:00Z onwards.",
+        "owner_hint": "data-platform",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Enforce a pull request review requirement and automated SQL linter rules to detect missing join filters on known snapshot/latest flags.",
+        "owner_hint": "data-platform",
+        "reversible": false
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Backfilling historical partitions might overlap with active consumer queries, causing transient query queuing.",
+        "likelihood": "low",
+        "mitigation": "Run backfills during low-traffic windows or partition-by-partition to minimize BigQuery slot contention."
+      }
+    ],
+    "impact": "Applying the change restores data integrity, clears assertion failures, and updates downstream tables. Not applying the change leaves downstream metrics at 0, blocks dependent services (eta_service, ops_dashboard, finance_export), and causes data staleness.",
+    "validation_approach": [
+      "Verify that the next scheduled run of `composer_shipments_hourly` completes successfully without `dq_checks` assertion errors.",
+      "Check that `bq_mart_shipments_daily | rows_published` metric returns to baseline levels (~5995 rows).",
+      "Confirm `freshness_min` metrics for downstream datasets return to standard baseline values."
+    ],
+    "rollback_plan": [
+      "If the revert introduces syntax errors or fails execution, re-examine the `sql/transform_shipments.sql` file against the pre-commit version (01ea74c~1), apply correct syntax, and redeploy."
+    ],
+    "alternatives_considered": [
+      "Modifying data quality assertions instead of fixing the join logic, which was rejected because it would mask underlying data corruption and duplicate records."
+    ],
+    "preventive_actions": [
+      "Add a CI unit test validating join cardinality and primary key uniqueness on staging table transformations prior to publishing.",
+      "Improve pre-deployment checks to flag table joins against raw event tables lacking filtering conditions on boolean flag columns like `is_latest`."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E3",
+        "quote": "COMMIT 01ea74c by jon.b: perf: simplify tracking join in transform_shipments"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14829)"
+      },
+      {
+        "evidence_id": "E6",
+        "quote": "- AND t.is_latest = TRUE"
+      },
+      {
+        "evidence_id": "E8",
+        "quote": "AND t.is_latest = TRUE"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:53:17+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing composer_task_failures on composer_shipments_hourly: value=1 threshold=0 DAG shipments_hourly has failed runs",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:53:17+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\nbq_mart_shipments_daily | freshness_min | 17.98 | 258 | +82.7 | 2026-12-20T03:00:00Z\ncomposer_shipments_hourly | dag_run_duration_min | 14.01 | 31.44 | +12.1 | 2026-12-20T03:00:00Z\nbq_mart_shipments_daily | rows_published | 5995 | 0 | -3.9 | 2026-12-20T03:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:53:17+00:00",
+      "content": "8 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T01:15:00Z] AUDIT actor=key-rotation-bot@acme-shipments-prod.iam.gserviceaccount.com action=google.iam.admin.v1.CreateServiceAccountKey resource=sa-composer@acme-shipments-prod.iam.gserviceaccount.com details={\"reason\": \"90-day rotation; previous key retained for 7 days\"}\n[2026-12-20T02:15:00Z] COMMIT 01ea74c by jon.b: perf: simplify tracking join in transform_shipments\n[2026-12-20T02:35:00Z] DEPLOY composer_shipments_hourly version=v1.42.0 commit=01ea74c by=ci-deployer release: transform perf\n[2026-12-20T03:15:00Z] COMMIT 8a2f7c5 by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:53:17+00:00",
+      "content": "12 matching entries; first=2026-12-20T03:15:00Z last=2026-12-20T06:19:00Z; by severity={'ERROR': 8, 'WARNING': 4}\nMost frequent message patterns: 4x dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = <n>); 4x Task publish_mart skipped: upstream_failed; 4x DAG run shipments_hourly scheduled__<n>-<n>-<n>T<n>:<n>:<n>+<n>:<n> failed\nShowing 12:\n[2026-12-20T03:15:00Z] composer_shipments_hourly ERROR: dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14829) {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:16:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:17:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T03:05:00+00:00 failed\n[2026-12-20T04:15:00Z] composer_shipments_hourly ERROR: dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14558) {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:18:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:19:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 failed\n[2026-12-20T05:14:00Z] composer_shipments_hourly ERROR: dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14315) {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:17:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:18:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T05:05:00+00:00 failed\n[2026-12-20T06:15:00Z] composer_shipments_hourly ERROR: dq_checks: Assertion failed: duplicate shipment_id (COUNT(*) - COUNT(DISTINCT shipment_id) = 14628) {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:18:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:19:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T06:05:00+00:00 failed",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "composer_shipments_hourly",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:53:17+00:00",
+      "content": "composer_shipments_hourly [composer_dag] owner=data-platform\nUpstream (depends on): gcs_landing(hop 1), bq_raw_tracking_events(hop 1), geocoding_api(hop 1), bigquery(hop 1), storage_transfer_manifests(hop 2), dataflow_events_stream(hop 2), vendor_sftp(hop 3), shipment_events(hop 3)\nDownstream (impacted if this fails): bq_staging_shipments(hop 1), bq_mart_shipments_daily(hop 2), eta_service(hop 3), ops_dashboard(hop 3), finance_export(hop 3)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "show_commit",
+      "args": {
+        "ref": "01ea74c"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:53:20+00:00",
+      "content": "commit 01ea74cd5088c85c0cb5ba91d97a90ed2d1a2438\nAuthor: jon.b <[REDACTED:EMAIL]>\nDate:   2026-12-20T02:15:00Z\n\n    perf: simplify tracking join in transform_shipments\n---\n sql/transform_shipments.sql | 1 -\n 1 file changed, 1 deletion(-)\n\ndiff --git a/sql/transform_shipments.sql b/sql/transform_shipments.sql\nindex 8cb6e88..aba23bb 100644\n--- a/sql/transform_shipments.sql\n+++ b/sql/transform_shipments.sql\n@@ -11,5 +11,4 @@ SELECT\n FROM staging.manifests AS m\n LEFT JOIN raw.tracking_events AS t\n   ON m.shipment_id = t.shipment_id\n- AND t.is_latest = TRUE\n WHERE DATE(m.created_at) = PARSE_DATE('%Y%m%d', '{{ params.partition }}');\n",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "search_knowledge_base",
+      "args": {
+        "query": "transform_shipments duplicate shipment_id tracking_events"
+      },
+      "source": "knowledge_base",
+      "retrieved_at": "2026-12-26T19:53:21+00:00",
+      "content": "--- contracts/tracking_events.yaml (score 3.21)\ndataset: raw.tracking_events\nproducer: dataflow events-stream\ncolumns:\n  - {name: shipment_id, type: STRING}\n  - {name: status, type: STRING}\n  - {name: event_ts, type: TIMESTAMP}\n  - {name: is_latest, type: BOOL, description: \"true for the latest event per shipment; older events are kept\"}\n\n--- contracts/manifests.yaml (score 1.08)\ndataset: staging.manifests\nowner: vendor-integrations\nproducer: external vendor (hourly CSV via SFTP -> gs://acme-landing/manifests/)\ncolumns:\n  - {name: shipment_id, type: STRING, nullable: false}\n  - {name: origin_postcode, type: STRING, nullable: false}\n  - {name: destination_postcode, type: STRING, nullable: false}\n  - {name: package_weight_kg, type: FLOAT64, nullable: false}\n  - {name: created_at, type: TIMESTAMP, nullable: false}\nchange_policy: producer must announce schema changes 14 days ahead; consumers must approve.\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "read_repo_file",
+      "args": {
+        "path": "sql/transform_shipments.sql",
+        "ref": "01ea74c~1"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:53:24+00:00",
+      "content": "-- Build staging.shipments from manifests + latest tracking event per shipment\nCREATE OR REPLACE TABLE staging.shipments PARTITION BY DATE(created_at) AS\nSELECT\n  m.shipment_id,\n  m.origin_postcode,\n  m.destination_postcode,\n  m.package_weight_kg,\n  m.created_at,\n  t.status AS last_status,\n  t.event_ts AS last_event_ts\nFROM staging.manifests AS m\nLEFT JOIN raw.tracking_events AS t\n  ON m.shipment_id = t.shipment_id\n AND t.is_latest = TRUE\nWHERE DATE(m.created_at) = PARSE_DATE('%Y%m%d', '{{ params.partition }}');\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E9",
+      "tool": "search_audit_logs",
+      "args": {
+        "query": "bigquery"
+      },
+      "source": "audit",
+      "retrieved_at": "2026-12-26T19:53:25+00:00",
+      "content": "1 audit events:\n[2026-12-19T00:15:00Z] actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}",
+      "redactions": 1,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 9,
+        "input_tokens": 50777,
+        "output_tokens": 5198,
+        "total_tokens": 55975
+      }
+    },
+    "tool_calls": 9,
+    "investigation_tool_calls": 4,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "sql_join_duplicates",
+    "bundle": "sql_join_duplicates"
+  },
+  "decision": null
+}

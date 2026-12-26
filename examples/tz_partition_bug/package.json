@@ -1,0 +1,542 @@
+{
+  "package_id": "PKG-tz_partition_bug",
+  "created_at": "2026-12-26T19:57:14+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-tz_partition_bug",
+    "source": "cloud-monitoring",
+    "title": "mart_rows_low: rows published below threshold",
+    "description": "Fewer rows than expected were published to mart.shipments_daily.",
+    "component": "bq_mart_shipments_daily",
+    "metric": "rows_published",
+    "observed_value": 0.0,
+    "threshold": 4000.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "mart_rows_low",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.95,
+    "failure_domain": "code_defect",
+    "failure_domain_rationale": "A recent commit and deployment modifying partition computation logic (refactor: compute partitions in business timezone) directly precedes the drop in rows published to the daily mart.",
+    "severity": "SEV2",
+    "severity_rationale": "Key reporting and analytical pipelines are broken resulting in zero rows published to bq_mart_shipments_daily, impacting downstream dashboards and services like eta_service and finance_export without outright data loss.",
+    "affected_components": [
+      "bq_mart_shipments_daily",
+      "composer_shipments_hourly"
+    ],
+    "initial_hypotheses": [
+      "A timezone partition calculation bug introduced in commit d772af8 causes the hourly/daily load queries to miss matching time windows, resulting in 0 rows inserted.",
+      "Upstream table bq_staging_shipments failed to populate due to upstream task dependency failures or scheduler delays.",
+      "Connection pooling exhaustion or external carrier API rate limiting caused missing staging data during the ingestion window."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "[2026-12-20T06:15:00Z] firing mart_rows_low on bq_mart_shipments_daily: value=0 threshold=4000 rows published in the last hour below 4000"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "bq_mart_shipments_daily | rows_published | 6016 | 0 | -3.9 | 2026-12-20T04:00:00Z"
+      },
+      {
+        "evidence_id": "E3",
+        "quote": "[2026-12-20T03:15:00Z] COMMIT d772af8 by jon.b: refactor: compute partitions in business timezone"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "A code refactor changed the BigQuery partition calculation logic from UTC to Pacific Time, causing hourly pipeline transform queries to select partition strings mismatching the UTC-based timestamps of incoming shipment records.",
+    "failure_domain": "code_defect",
+    "component": "composer_shipments_hourly",
+    "trigger": "Commit d772af8 modifying lib/timeutils.py",
+    "confidence": 0.95,
+    "confidence_rationale": "Direct evidence from the commit diff, composer deployment logs, and Airflow execution logs fully establish the exact mechanism and timing of the failure.",
+    "causal_chain": [
+      {
+        "step": "Commit d772af8 refactored partition calculation to use Pacific Time instead of UTC.",
+        "citations": [
+          {
+            "evidence_id": "E6",
+            "quote": "return ts.astimezone(ZoneInfo(\"America/Los_Angeles\")).strftime(\"%Y%m%d\")"
+          }
+        ]
+      },
+      {
+        "step": "Composer shipments hourly DAG ran with the new code and computed a mismatched partition identifier.",
+        "citations": [
+          {
+            "evidence_id": "E3",
+            "quote": "DEPLOY composer_shipments_hourly version=v1.42.0 commit=d772af8 by=ci-deployer"
+          }
+        ]
+      },
+      {
+        "step": "The transform query filtered staging rows using the incorrect partition value, resulting in zero rows written.",
+        "citations": [
+          {
+            "evidence_id": "E16",
+            "quote": "WHERE DATE(m.created_at) = PARSE_DATE('%Y%m%d', '{{ params.partition }}');"
+          }
+        ]
+      },
+      {
+        "step": "Zero rows published to the daily mart, triggering the low row count alert.",
+        "citations": [
+          {
+            "evidence_id": "E1",
+            "quote": "firing mart_rows_low on bq_mart_shipments_daily: value=0 threshold=4000"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-20T03:15:00Z",
+        "event": "Commit d772af8 authored to change partition calculation timezone.",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T03:20:00Z",
+        "event": "composer_shipments_hourly deployed with version v1.42.0 containing commit d772af8.",
+        "evidence_ids": [
+          "E3"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:00:00Z",
+        "event": "Anomaly onset detected for rows_published on bq_mart_shipments_daily dropping to 0.",
+        "evidence_ids": [
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "Alert mart_rows_low fires as observed value is 0 against a threshold of 4000.",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "A timezone partition calculation bug introduced in commit d772af8 causes the hourly/daily load queries to miss matching time windows, resulting in 0 rows inserted.",
+        "status": "confirmed",
+        "reasoning": "Directly supported by the commit diff in lib/timeutils.py and deployment logs preceding the zero-row drop.",
+        "evidence_ids": [
+          "E3",
+          "E6"
+        ]
+      },
+      {
+        "statement": "Upstream table bq_staging_shipments failed to populate due to upstream task dependency failures or scheduler delays.",
+        "status": "ruled_out",
+        "reasoning": "Logs indicate that manifests successfully arrived and loaded into staging tables, but the transform query filtered against the wrong partition.",
+        "evidence_ids": [
+          "E13"
+        ]
+      },
+      {
+        "statement": "Connection pooling exhaustion or external carrier API rate limiting caused missing staging data during the ingestion window.",
+        "status": "ruled_out",
+        "reasoning": "Connection pool warnings occurred earlier and did not prevent successful manifest ingestion and row staging.",
+        "evidence_ids": [
+          "E4"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "eta_service",
+      "ops_dashboard",
+      "finance_export"
+    ],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 4,
+    "valid_citations": 4,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "Revert commit d772af8 which incorrectly changed BigQuery partition calculation logic in lib/timeutils.py from UTC to Pacific Time. This mismatch caused hourly pipeline transforms to filter on incorrect partition dates, resulting in zero rows published to the daily mart.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Revert commit d772af8 in lib/timeutils.py to restore UTC partition calculation logic.",
+        "owner_hint": "engineering",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Trigger a CI/CD deployment of the reverted version (v1.43.0) to Composer.",
+        "owner_hint": "ci-deployer",
+        "reversible": true
+      },
+      {
+        "order": 3,
+        "action": "Backfill affected DAG runs for the period where zero rows were published (2026-12-20T04:00:00Z onwards).",
+        "owner_hint": "data-platform",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Update lib/timeutils.py unit tests to explicitly validate that partition_for_run returns UTC-based date strings regardless of execution server timezone.",
+        "owner_hint": "engineering",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Implement a schema or integration test verifying that partition string formats match upstream table timestamp partitions before running heavy BigQuery transforms.",
+        "owner_hint": "analytics-engineering",
+        "reversible": true
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Backfilling overlapping partitions could cause duplicate key inserts or row duplication in staging/mart tables if not properly cleared.",
+        "likelihood": "medium",
+        "mitigation": "Ensure partition truncation or idempotent MERGE operations are utilized during backfill runs."
+      }
+    ],
+    "impact": "Applying the change restores normal data pipeline flow, ensuring bq_mart_shipments_daily receives its hourly row increments (approx 6,000 rows/hour) and downstream services like eta_service and finance_export receive fresh data. Not applying the change results in continuous zero-row inserts, stale dashboards, and broken dependent services.",
+    "validation_approach": [
+      "Verify that partition_for_run unit tests pass successfully in CI.",
+      "Monitor row count metrics on bq_mart_shipments_daily to confirm values return to the baseline mean (~6016 rows/hour).",
+      "Check that alerts such as mart_rows_low automatically resolve."
+    ],
+    "rollback_plan": [
+      "If the revert introduces unexpected compile or runtime errors, redeploy the previous tagged version v1.42.0 and investigate timeutils logic locally."
+    ],
+    "alternatives_considered": [
+      "Modify BigQuery tables to use Pacific Time partitioning instead of UTC. This was rejected because all upstream raw event ingestion and timestamp standards rely strictly on UTC."
+    ],
+    "preventive_actions": [
+      "Add unit tests for all time utility helpers covering timezone edge cases.",
+      "Introduce integration tests in CI that spin up dry-run BigQuery queries against mock partition parameters."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "firing mart_rows_low on bq_mart_shipments_daily: value=0 threshold=4000"
+      },
+      {
+        "evidence_id": "E3",
+        "quote": "DEPLOY composer_shipments_hourly version=v1.42.0 commit=d772af8 by=ci-deployer"
+      },
+      {
+        "evidence_id": "E6",
+        "quote": "return ts.astimezone(ZoneInfo(\"America/Los_Angeles\")).strftime(\"%Y%m%d\")"
+      },
+      {
+        "evidence_id": "E16",
+        "quote": "WHERE DATE(m.created_at) = PARSE_DATE('%Y%m%d', '{{ params.partition }}');"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:56:55+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing mart_rows_low on bq_mart_shipments_daily: value=0 threshold=4000 rows published in the last hour below 4000",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:56:55+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\nbq_mart_shipments_daily | rows_published | 6016 | 0 | -3.9 | 2026-12-20T04:00:00Z\ngeocoding_api | http_429_rate | 0.0009725 | 0.00249 | +3.0 | 2026-12-20T01:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:56:55+00:00",
+      "content": "7 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T03:15:00Z] COMMIT d772af8 by jon.b: refactor: compute partitions in business timezone\n[2026-12-20T03:15:00Z] COMMIT 98d34b0 by aisha.k: docs: fix typo in README\n[2026-12-20T03:20:00Z] DEPLOY composer_shipments_hourly version=v1.42.0 commit=d772af8 by=ci-deployer release: refactor helpers",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:56:55+00:00",
+      "content": "2 matching entries; first=2026-12-20T00:17:00Z last=2026-12-20T04:17:00Z; by severity={'WARNING': 2}\nMost frequent message patterns: 2x urllib<n> connection pool is full, discarding connection: api.carrier.example\nShowing 2:\n[2026-12-20T00:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T04:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "bq_mart_shipments_daily",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:56:55+00:00",
+      "content": "bq_mart_shipments_daily [bigquery_table] owner=analytics\nUpstream (depends on): bq_staging_shipments(hop 1), composer_shipments_hourly(hop 2), gcs_landing(hop 3), bq_raw_tracking_events(hop 3), geocoding_api(hop 3), bigquery(hop 3)\nDownstream (impacted if this fails): eta_service(hop 1), ops_dashboard(hop 1), finance_export(hop 1)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "show_commit",
+      "args": {
+        "ref": "d772af8"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:56:59+00:00",
+      "content": "commit d772af820c54d47a7c149d7302be8681c23942a6\nAuthor: jon.b <[REDACTED:EMAIL]>\nDate:   2026-12-20T03:15:00Z\n\n    refactor: compute partitions in business timezone\n---\n lib/timeutils.py | 3 ++-\n 1 file changed, 2 insertions(+), 1 deletion(-)\n\ndiff --git a/lib/timeutils.py b/lib/timeutils.py\nindex aa3841e..90f3cbb 100644\n--- a/lib/timeutils.py\n+++ b/lib/timeutils.py\n@@ -1,7 +1,8 @@\n from datetime import datetime, timezone\n+from zoneinfo import ZoneInfo\n \n \n def partition_for_run(logical_date: datetime | None = None) -> str:\n     \"\"\"BigQuery partition (YYYYMMDD) for a DAG run. Partitions are in UTC.\"\"\"\n     ts = logical_date or datetime.now(timezone.utc)\n-    return ts.astimezone(timezone.utc).strftime(\"%Y%m%d\")\n+    return ts.astimezone(ZoneInfo(\"America/Los_Angeles\")).strftime(\"%Y%m%d\")\n",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "bq_mart_shipments_daily",
+        "direction": "upstream"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:56:59+00:00",
+      "content": "bq_mart_shipments_daily [bigquery_table] owner=analytics\nUpstream (depends on): bq_staging_shipments(hop 1), composer_shipments_hourly(hop 2), gcs_landing(hop 3), bq_raw_tracking_events(hop 3), geocoding_api(hop 3), bigquery(hop 3)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "search_logs",
+      "args": {
+        "end": "2026-12-20T06:15:00Z",
+        "component": "composer_shipments_hourly",
+        "start": "2026-12-20T02:00:00Z",
+        "min_severity": "WARNING"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:56:59+00:00",
+      "content": "No log entries matched (query='', component=composer_shipments_hourly, start=2026-12-20T02:00:00Z, end=2026-12-20T06:15:00Z).",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E9",
+      "tool": "search_knowledge_base",
+      "args": {
+        "query": "timezone partition America/Los_Angeles BigQuery UTC"
+      },
+      "source": "knowledge_base",
+      "retrieved_at": "2026-12-26T19:56:59+00:00",
+      "content": "--- kb/INC-1990-postmortem-bq-quota.md (score 1.26)\n# INC-1990 Postmortem: BigQuery slot contention\nDate: 2026-11-11. Severity: SEV2.\nSummary: an ad-hoc analyst query consumed all reserved slots; publish_mart queued for 70 minutes.\nRoot cause: missing reservation separation for ad-hoc workloads. Remediation: separate reservation for analysts.\n\n--- kb/RB-dataflow-lag.md (score 1.20)\n# Runbook: Dataflow streaming lag / Pub/Sub backlog\nSymptoms: shipment_events oldest_unacked_age_s rising, dataflow system_lag_s rising.\nCheck: worker_count vs max_workers, recent config deploys, hot keys, errors in worker logs, BigQuery streaming insert errors.\nFix options: raise max_workers, drain and relaunch, fix the failing transform. Validate: backlog drains to < 60s.\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E10",
+      "tool": "search_logs",
+      "args": {
+        "start": "2026-12-20T03:00:00Z",
+        "min_severity": "ERROR",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:56:59+00:00",
+      "content": "No log entries matched (query='', component=None, start=2026-12-20T03:00:00Z, end=2026-12-20T06:15:00Z).",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E11",
+      "tool": "list_components",
+      "args": {},
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:56:59+00:00",
+      "content": "vendor_sftp [external_source] owner=vendor-integrations upstream=[] - Vendor SFTP server publishing hourly shipment manifests\nstorage_transfer_manifests [gcp_storage_transfer] owner=data-platform upstream=['vendor_sftp'] - Storage Transfer job copying manifests from SFTP to GCS\ngcs_landing [gcs_bucket] owner=data-platform upstream=['storage_transfer_manifests'] - gs://acme-landing landing bucket\ncarrier_tracking_api [external_api] owner=carrier-partner upstream=[] - Carrier tracking events API\ningest_tracking [cloud_run_job] owner=data-platform upstream=['carrier_tracking_api'] - Pulls tracking events, authenticates with a service-account key from Secret Manager\nshipment_events [pubsub_topic] owner=data-platform upstream=['ingest_tracking'] - Pub/Sub topic + subscription for tracking events\ndataflow_events_stream [dataflow_job] owner=data-platform upstream=['shipment_events'] - Streaming job writing raw.tracking_events\nbq_raw_tracking_events [bigquery_table] owner=data-platform upstream=['dataflow_events_stream'] - raw.tracking_events\ngeocoding_api [external_api] owner=geo-vendor upstream=[] - Third-party geocoding API used by enrich_geocode\ncomposer_shipments_hourly [composer_dag] owner=data-platform upstream=['gcs_landing', 'bq_raw_tracking_events', 'geocoding_api', 'bigquery'] - Airflow DAG: wait_for_manifest > load_manifests > transform_shipments > enrich_geocode > dq_checks > publish_mart\nbigquery [gcp_service] owner=google-cloud upstream=[] - BigQuery in region asia-south1 (shared by all jobs)\nbq_staging_shipments [bigquery_table] owner=data-platform upstream=['composer_shipments_hourly'] - staging.manifests and staging.shipments\nbq_mart_shipments_daily [bigquery_table] owner=analytics upstream=['bq_staging_shipments'] - mart.shipments_daily, consumed by ETA service, dashboard and finance\neta_service [cloud_run_service] owner=customer-apps upstream=['bq_mart_shipments_daily'] - Customer-facing ETA API\nops_dashboard [looker_dashboard] owner=operations upstream=['bq_mart_shipments_daily'] - Operations dashboard\nfinance_export [scheduled_query] owner=finance-eng upstream=['bq_mart_shipments_daily', 'bigquery'] - Nightly finance export",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E12",
+      "tool": "list_commits",
+      "args": {
+        "since": "2026-12-19T00:00:00Z"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:00+00:00",
+      "content": "d772af8 | 2026-12-20T03:15:00Z | jon.b | refactor: compute partitions in business timezone\n lib/timeutils.py | 3 ++-\n 1 file changed, 2 insertions(+), 1 deletion(-)\n\n98d34b0 | 2026-12-20T03:15:00Z | aisha.k | docs: fix typo in README\n README.md | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n8572ef8 | 2026-12-19T10:15:00Z | marco.l | dashboard: rename tile\n dashboards/ops_dashboard.lkml | 1 +\n 1 file changed, 1 insertion(+)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E13",
+      "tool": "search_logs",
+      "args": {
+        "start": "2026-12-20T02:00:00Z",
+        "component": "composer_shipments_hourly",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:57:01+00:00",
+      "content": "38 matching entries; first=2026-12-20T02:05:00Z last=2026-12-20T06:14:00Z; by severity={'INFO': 38}\nMost frequent message patterns: 5x DAG run shipments_hourly scheduled__<n>-<n>-<n>T<n>:<n>:<n>+<n>:<n> started; 5x wait_for_manifest: Found gs://acme-landing/manifests/manifest_<n>T<n>.csv; 5x load_manifests: Load job completed: <n> rows from gs://acme-landing/manifests/manifest_<n>T<n>.csv into staging.manifest; 5x transform_shipments: Query job transform_shipments completed: <n> rows written to staging.shipments (partition <id>); 5x dq_checks: All <n> data-quality assertions passed\nShowing 25:\n[2026-12-20T02:05:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T02:05:00+00:00 started\n[2026-12-20T02:06:00Z] composer_shipments_hourly INFO: wait_for_manifest: Found gs://acme-landing/manifests/manifest_20261220T02.csv {\"task_id\": \"wait_for_manifest\", \"run_id\": \"scheduled__2026-12-20T02:05:00+00:00\"}\n[2026-12-20T02:09:00Z] composer_shipments_hourly INFO: load_manifests: Load job completed: 5920 rows from gs://acme-landing/manifests/manifest_20261220T02.csv into staging.manifests {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T02:05:00+00:00\"}\n[2026-12-20T02:12:00Z] composer_shipments_hourly INFO: transform_shipments: Query job transform_shipments completed: 5920 rows written to staging.shipments (partition 20261220) {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T02:05:00+00:00\"}\n[2026-12-20T02:15:00Z] composer_shipments_hourly INFO: enrich_geocode: Geocoded 5920 destination postcodes, success rate 99.6% {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T02:05:00+00:00\"}\n[2026-12-20T02:18:00Z] composer_shipments_hourly INFO: dq_checks: All 3 data-quality assertions passed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T02:05:00+00:00\"}\n[2026-12-20T02:20:00Z] composer_shipments_hourly INFO: publish_mart: MERGE into mart.shipments_daily affected 5920 rows {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T02:05:00+00:00\"}\n[2026-12-20T02:21:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T02:05:00+00:00 succeeded\n[2026-12-20T03:05:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T03:05:00+00:00 started\n[2026-12-20T03:06:00Z] composer_shipments_hourly INFO: wait_for_manifest: Found gs://acme-landing/manifests/manifest_20261220T03.csv {\"task_id\": \"wait_for_manifest\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:08:00Z] composer_shipments_hourly INFO: load_manifests: Load job completed: 6648 rows from gs://acme-landing/manifests/manifest_20261220T03.csv into staging.manifests {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:11:00Z] composer_shipments_hourly INFO: transform_shipments: Query job transform_shipments completed: 6648 rows written to staging.shipments (partition 20261220) {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:13:00Z] composer_shipments_hourly INFO: enrich_geocode: Geocoded 6648 destination postcodes, success rate 99.6% {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:15:00Z] composer_shipments_hourly INFO: dq_checks: All 3 data-quality assertions passed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:18:00Z] composer_shipments_hourly INFO: publish_mart: MERGE into mart.shipments_daily affected 6648 rows {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:19:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T03:05:00+00:00 succeeded\n[2026-12-20T04:05:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 started\n[2026-12-20T04:08:00Z] composer_shipments_hourly INFO: wait_for_manifest: Found gs://acme-landing/manifests/manifest_20261220T04.csv {\"task_id\": \"wait_for_manifest\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:10:00Z] composer_shipments_hourly INFO: load_manifests: Load job completed: 7008 rows from gs://acme-landing/manifests/manifest_20261220T04.csv into staging.manifests {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:11:00Z] composer_shipments_hourly INFO: transform_shipments: Query job transform_shipments completed: 0 rows written to staging.shipments (partition 20261219) {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:14:00Z] composer_shipments_hourly INFO: enrich_geocode: Geocoded 0 destination postcodes {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:17:00Z] composer_shipments_hourly INFO: dq_checks: All 3 data-quality assertions passed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:20:00Z] composer_shipments_hourly INFO: publish_mart: MERGE into mart.shipments_daily affected 0 rows {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:21:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 succeeded\n[2026-12-20T05:05:00Z] composer_shipments_hourly INFO: DAG run shipments_hourly scheduled__2026-12-20T05:05:00+00:00 started",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E14",
+      "tool": "list_repo_files",
+      "args": {},
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:01+00:00",
+      "content": "README.md\nconfig/alerts.yaml\nconfig/geocoding.yaml\nconfig/pipeline.yaml\ndags/shipments_hourly.py\ndashboards/ops_dashboard.lkml\ndataflow/events_pipeline.py\ninfra/terraform/dataflow.tf\ninfra/terraform/iam.tf\ningest/tracking_ingest.py\nlib/geocode.py\nlib/timeutils.py\nsql/dq_checks.sql\nsql/publish_mart.sql\nsql/transform_shipments.sql\ntests/test_transform.py\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E15",
+      "tool": "read_repo_file",
+      "args": {
+        "path": "dags/shipments_hourly.py",
+        "ref": "HEAD"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:02+00:00",
+      "content": "\"\"\"Composer DAG: hourly shipment manifest processing.\"\"\"\nfrom datetime import timedelta\nfrom airflow import DAG\nfrom airflow.providers.google.cloud.sensors.gcs import GCSObjectExistenceSensor\nfrom airflow.providers.google.cloud.operators.bigquery import BigQueryInsertJobOperator\nfrom airflow.operators.python import PythonOperator\nfrom lib.timeutils import partition_for_run\nfrom lib.geocode import enrich_batch\n\nwith DAG(\"shipments_hourly\", schedule=\"5 * * * *\", catchup=False,\n         default_args={\"retries\": 2, \"retry_delay\": timedelta(minutes=5)}) as dag:\n    wait = GCSObjectExistenceSensor(task_id=\"wait_for_manifest\", bucket=\"acme-landing\",\n                                    object=\"manifests/manifest_{{ ts_nodash[:11] }}.csv\", timeout=3600)\n    load = BigQueryInsertJobOperator(task_id=\"load_manifests\", configuration={\"load\": {\n        \"sourceUris\": [\"gs://acme-landing/manifests/manifest_{{ ts_nodash[:11] }}.csv\"],\n        \"destinationTable\": {\"datasetId\": \"staging\", \"tableId\": \"manifests\"},\n        \"schemaUpdateOptions\": [], \"sourceFormat\": \"CSV\", \"skipLeadingRows\": 1}})\n    transform = BigQueryInsertJobOperator(task_id=\"transform_shipments\",\n        configuration={\"query\": {\"query\": \"{% include 'sql/transform_shipments.sql' %}\", \"useLegacySql\": False}},\n        params={\"partition\": partition_for_run})\n    enrich = PythonOperator(task_id=\"enrich_geocode\", python_callable=enrich_batch)\n    dq = BigQueryInsertJobOperator(task_id=\"dq_checks\",\n        configuration={\"query\": {\"query\": \"{% include 'sql/dq_checks.sql' %}\", \"useLegacySql\": False}})\n    publish = BigQueryInsertJobOperator(task_id=\"publish_mart\",\n        configuration={\"query\": {\"query\": \"{% include 'sql/publish_mart.sql' %}\", \"useLegacySql\": False}})\n    wait >> load >> transform >> enrich >> dq >> publish\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E16",
+      "tool": "read_repo_file",
+      "args": {
+        "ref": "HEAD",
+        "path": "sql/transform_shipments.sql"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:02+00:00",
+      "content": "-- Build staging.shipments from manifests + latest tracking event per shipment\nCREATE OR REPLACE TABLE staging.shipments PARTITION BY DATE(created_at) AS\nSELECT\n  m.shipment_id,\n  m.origin_postcode,\n  m.destination_postcode,\n  m.package_weight_kg,\n  m.created_at,\n  t.status AS last_status,\n  t.event_ts AS last_event_ts\nFROM staging.manifests AS m\nLEFT JOIN raw.tracking_events AS t\n  ON m.shipment_id = t.shipment_id\n AND t.is_latest = TRUE\nWHERE DATE(m.created_at) = PARSE_DATE('%Y%m%d', '{{ params.partition }}');\n",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E17",
+      "tool": "read_repo_file",
+      "args": {
+        "path": "tests/test_transform.py",
+        "ref": "HEAD"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:02+00:00",
+      "content": "def test_transform_has_latest_filter():\n    sql = open('sql/transform_shipments.sql').read()\n    assert 'shipment_id' in sql\n\n",
+      "redactions": 0,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 9,
+        "input_tokens": 54405,
+        "output_tokens": 4213,
+        "total_tokens": 58618
+      }
+    },
+    "tool_calls": 17,
+    "investigation_tool_calls": 12,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "tz_partition_bug",
+    "bundle": "tz_partition_bug"
+  },
+  "decision": null
+}

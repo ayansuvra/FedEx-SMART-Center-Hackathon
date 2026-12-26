@@ -1,0 +1,58 @@
+{
+  "run_id": "upstream_files_missing",
+  "models": {
+    "gemini-3.5-flash-lite": {
+      "calls": 4,
+      "input_tokens": 24941,
+      "output_tokens": 2708,
+      "total_tokens": 27649
+    },
+    "gemini-3.1-flash-lite": {
+      "calls": 2,
+      "input_tokens": 10893,
+      "output_tokens": 2000,
+      "total_tokens": 12893
+    }
+  },
+  "tool_calls": 7,
+  "investigation_tool_calls": 2,
+  "external_services": [
+    "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+  ],
+  "models_used": {
+    "investigator": "gemini-3.5-flash-lite",
+    "reasoner": "gemini-3.1-flash-lite"
+  },
+  "model_fallbacks": [
+    {
+      "role": "reasoner",
+      "node": "diagnose",
+      "failed_model": "gemini-3.5-flash",
+      "next_model": "gemini-3.5-flash-lite",
+      "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+    },
+    {
+      "role": "reasoner",
+      "node": "diagnose",
+      "failed_model": "gemini-3.5-flash-lite",
+      "next_model": "gemini-3.1-flash-lite",
+      "error": "Error calling model 'gemini-3.5-flash-lite' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To mon"
+    }
+  ],
+  "model_versions": {
+    "investigator": "gemini-3.5-flash-lite",
+    "reasoner": "gemini-3.5-flash",
+    "fallbacks": [
+      "gemini-3.5-flash",
+      "gemini-3.5-flash-lite",
+      "gemini-3.1-flash-lite"
+    ],
+    "temperature": 0.0,
+    "seed": 42,
+    "max_retries": 1,
+    "timeout_s": 75,
+    "fallback_rounds": 2,
+    "fallback_pause_s": 20,
+    "thinking_level": null
+  }
+}

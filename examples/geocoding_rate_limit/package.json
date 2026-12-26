@@ -1,0 +1,451 @@
+{
+  "package_id": "PKG-geocoding_rate_limit",
+  "created_at": "2026-12-26T19:56:03+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-geocoding_rate_limit",
+    "source": "cloud-monitoring",
+    "title": "shipments_hourly DAG failing",
+    "description": "Composer DAG shipments_hourly reported failed task instances.",
+    "component": "composer_shipments_hourly",
+    "metric": "task_failures",
+    "observed_value": 1.0,
+    "threshold": 0.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "composer_task_failures",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.95,
+    "failure_domain": "api_dependency",
+    "failure_domain_rationale": "The upstream geocoding vendor API is returning 429 Too Many Requests (HTTP 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode with X-RateLimit-Remaining: 0 and X-Plan: free), which causes the enrich_geocode task to fail repeatedly and blocks downstream pipeline tasks.",
+    "severity": "SEV2",
+    "severity_rationale": "Key pipeline shipments_hourly is broken and downstream tables/dashboards (bq_mart_shipments_daily, ops_dashboard, finance_export) are impacted or experiencing degraded freshness, but no data loss has occurred.",
+    "affected_components": [
+      "composer_shipments_hourly",
+      "geocoding_api",
+      "bq_mart_shipments_daily"
+    ],
+    "initial_hypotheses": [
+      "The external geocoding API free tier rate limit (50 requests) is being exceeded by the volume of requests in the hourly shipments pipeline.",
+      "A recent code change or traffic surge increased the number of geocoding requests per hour beyond the configured rate limit quota.",
+      "Network or credential misconfiguration caused requests to be incorrectly routed or unauthenticated, hitting a stricter anonymous rate limit on the vendor side."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "firing composer_task_failures on composer_shipments_hourly: value=1 threshold=0 DAG shipments_hourly has failed runs"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "geocoding_api | http_429_rate | 0.001033 | 0.61 | +1280.9 | 2026-12-20T03:00:00Z"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries"
+      },
+      {
+        "evidence_id": "E5",
+        "quote": "Downstream (impacted if this fails): bq_staging_shipments(hop 1), bq_mart_shipments_daily(hop 2), eta_service(hop 3), ops_dashboard(hop 3), finance_export(hop 3)"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "An unpaid geocoding vendor invoice due to an expired credit card caused the vendor to automatically downgrade the account from the Business plan to the Free plan (capped at 50 requests), leading to HTTP 429 rate limit errors in the shipments pipeline.",
+    "failure_domain": "api_dependency",
+    "component": "geocoding_api",
+    "trigger": "Invoice #88213 payment failure resulting in account plan downgrade",
+    "confidence": 0.95,
+    "confidence_rationale": "Direct evidence links the invoice payment failure, the vendor's Free plan enforcement (X-Plan: free, X-RateLimit-Limit: 50), and the exact 429 Too Many Requests errors causing task failures in the shipments_hourly DAG.",
+    "causal_chain": [
+      {
+        "step": "Invoice #88213 failed payment due to an expired credit card on file",
+        "citations": [
+          {
+            "evidence_id": "E6",
+            "quote": "Invoice #88213 payment failed: card on file expired"
+          }
+        ]
+      },
+      {
+        "step": "The vendor downgraded the account plan from Business to Free with a strict limit of 50 requests",
+        "citations": [
+          {
+            "evidence_id": "E6",
+            "quote": "The vendor states the account moves to the Free plan within"
+          },
+          {
+            "evidence_id": "E4",
+            "quote": "(X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free)"
+          }
+        ]
+      },
+      {
+        "step": "The shipments_hourly DAG's enrich_geocode task exceeded the new strict rate limit",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url"
+          }
+        ]
+      },
+      {
+        "step": "Downstream tasks were skipped, causing data freshness degradation and alerting the on-call team",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "Task dq_checks skipped: upstream_failed"
+          },
+          {
+            "evidence_id": "E1",
+            "quote": "firing composer_task_failures on composer_shipments_hourly: value=1 threshold=0"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-19T00:00:00Z",
+        "event": "Invoice #88213 payment failed due to expired credit card",
+        "evidence_ids": [
+          "E6"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T00:15:00Z",
+        "event": "Commit 113e4a7 landed adding logging on failure",
+        "evidence_ids": [
+          "E3",
+          "E8"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T03:00:00Z",
+        "event": "Geocoding API HTTP 429 error rate surged",
+        "evidence_ids": [
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T03:13:00Z",
+        "event": "First enrich_geocode task failure recorded with 429 Too Many Requests",
+        "evidence_ids": [
+          "E4",
+          "E7"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "Alert composer_task_failures fired for composer_shipments_hourly",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "The external geocoding API tier was downgraded due to a failed invoice payment, causing rate limit exceedance.",
+        "status": "confirmed",
+        "reasoning": "Direct log evidence shows X-Plan: free and X-RateLimit-Limit: 50 along with knowledge base records indicating invoice #88213 failed payment.",
+        "evidence_ids": [
+          "E4",
+          "E6",
+          "E7"
+        ]
+      },
+      {
+        "statement": "A recent code change or traffic surge increased request volume beyond limits.",
+        "status": "ruled_out",
+        "reasoning": "Commit 113e4a7 only added a print statement for logging failed postcodes and did not alter request volume or batch sizes.",
+        "evidence_ids": [
+          "E3",
+          "E8"
+        ]
+      },
+      {
+        "statement": "Network or credential misconfiguration caused anonymous strict rate limiting.",
+        "status": "ruled_out",
+        "reasoning": "API responses explicitly show the account is mapped to the free tier plan with standard vendor headers, ruling out a credential or routing misconfiguration.",
+        "evidence_ids": [
+          "E4",
+          "E7"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "bq_staging_shipments",
+      "bq_mart_shipments_daily",
+      "eta_service",
+      "ops_dashboard",
+      "finance_export"
+    ],
+    "evidence_gaps": []
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 6,
+    "valid_citations": 6,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "Resolve the geocoding vendor account downgrade by updating the payment method for invoice #88213 and restoring the Business plan tier, then resume and backfill the failed composer_shipments_hourly DAG runs.",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Update the credit card on file with the geocoding vendor to pay invoice #88213 and restore the Business plan quota.",
+        "owner_hint": "finance-ops / procurement",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Trigger manual clearance or verify account plan status via API response headers (X-Plan: business) once payment is processed.",
+        "owner_hint": "data-platform",
+        "reversible": true
+      },
+      {
+        "order": 3,
+        "action": "Clear or rerun the failed enrich_geocode and downstream tasks in composer_shipments_hourly DAG.",
+        "owner_hint": "data-platform",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Set up automated billing notifications and a secondary/backup payment method for the geocoding vendor account to prevent expiration-based downgrades.",
+        "owner_hint": "finance-ops",
+        "reversible": true
+      },
+      {
+        "order": 2,
+        "action": "Implement circuit breakers or graceful degradation in lib/geocode.py to alert early when plan downgrades or unexpected strict rate-limiting headers (X-Plan: free) are detected before complete pipeline failure.",
+        "owner_hint": "data-platform",
+        "reversible": true
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Payment processing delay from the vendor side keeping the account on the Free plan longer than expected.",
+        "likelihood": "medium",
+        "mitigation": "Contact vendor support directly to manually force-refresh the account tier after updating payment information."
+      }
+    ],
+    "impact": "Applying the fix restores data freshness across downstream datasets (bq_mart_shipments_daily, eta_service, ops_dashboard, finance_export) and resolves the 429 rate limit errors. Not applying the fix leaves the shipments pipeline blocked, causing ongoing data staleness in downstream reporting and operational tools.",
+    "validation_approach": [
+      "Verify that geocoding API responses return X-Plan: business and normal rate limits.",
+      "Confirm that http_429_rate metric returns to baseline mean (~0.001).",
+      "Ensure composer_shipments_hourly runs successfully and downstream table bq_mart_shipments_daily updates row counts and freshness metrics."
+    ],
+    "rollback_plan": [
+      "Since the remediation involves billing and vendor account tier restoration, rollback is not applicable unless a billing error occurs, in which case finance must coordinate with vendor support."
+    ],
+    "alternatives_considered": [
+      "Temporarily throttling batch sizes in lib/geocode.py to fit within the 50 request free tier limit. Considered impractical because it would severely degrade pipeline throughput and processing time."
+    ],
+    "preventive_actions": [
+      "Add automated alerts for unexpected plan changes or vendor header modifications (e.g., detecting X-Plan: free in production logs).",
+      "Establish a calendar reminder for corporate credit card expirations associated with critical external data vendors."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E4",
+        "quote": "composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries"
+      },
+      {
+        "evidence_id": "E6",
+        "quote": "Invoice #88213 payment failed: card on file expired. The vendor states the account moves to the Free plan within 24 hours unless payment is updated."
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "geocoding_api | http_429_rate | 0.001033 | 0.61 | +1280.9 | 2026-12-20T03:00:00Z"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:55:44+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing composer_task_failures on composer_shipments_hourly: value=1 threshold=0 DAG shipments_hourly has failed runs",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:55:44+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\ngeocoding_api | http_429_rate | 0.001033 | 0.61 | +1280.9 | 2026-12-20T03:00:00Z\ngeocoding_api | success_rate | 0.995 | 0.39 | -296.2 | 2026-12-20T03:00:00Z\nbq_mart_shipments_daily | freshness_min | 18.11 | 258 | +87.9 | 2026-12-20T03:00:00Z\nbq_mart_shipments_daily | rows_published | 5989 | 0 | -4.0 | 2026-12-20T03:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:55:44+00:00",
+      "content": "6 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T00:15:00Z] COMMIT 113e4a7 by marco.l: geocode: log postcode on failure\n[2026-12-20T03:15:00Z] COMMIT 5865133 by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:55:44+00:00",
+      "content": "23 matching entries; first=2026-12-20T02:17:00Z last=2026-12-20T06:17:00Z; by severity={'WARNING': 15, 'ERROR': 8}\nMost frequent message patterns: 4x enrich_geocode: <n> Too Many Requests from api.geo-vendor.example, retry <n>/<n>; 4x enrich_geocode: HTTPError: <n> Client Error: Too Many Requests for url https://api.geo-vendor.example/v<n>/geocode (X-Ra; 4x Task dq_checks skipped: upstream_failed; 4x Task publish_mart skipped: upstream_failed; 4x DAG run shipments_hourly scheduled__<n>-<n>-<n>T<n>:<n>:<n>+<n>:<n> failed\nShowing 23:\n[2026-12-20T02:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T03:13:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:13:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T03:16:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:17:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:18:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T03:05:00+00:00 failed\n[2026-12-20T04:12:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:12:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T04:13:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:14:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:15:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 failed\n[2026-12-20T05:13:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:13:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T05:14:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:16:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:17:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T05:05:00+00:00 failed\n[2026-12-20T05:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T06:10:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:10:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T06:13:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:14:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:15:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T06:05:00+00:00 failed\n[2026-12-20T06:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "composer_shipments_hourly",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:55:44+00:00",
+      "content": "composer_shipments_hourly [composer_dag] owner=data-platform\nUpstream (depends on): gcs_landing(hop 1), bq_raw_tracking_events(hop 1), geocoding_api(hop 1), bigquery(hop 1), storage_transfer_manifests(hop 2), dataflow_events_stream(hop 2), vendor_sftp(hop 3), shipment_events(hop 3)\nDownstream (impacted if this fails): bq_staging_shipments(hop 1), bq_mart_shipments_daily(hop 2), eta_service(hop 3), ops_dashboard(hop 3), finance_export(hop 3)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "search_knowledge_base",
+      "args": {
+        "query": "geocoding API rate limit free tier 50 shipments_hourly"
+      },
+      "source": "knowledge_base",
+      "retrieved_at": "2026-12-26T19:55:48+00:00",
+      "content": "--- kb/TCK-5180-geocoding-vendor-contract.md (score 4.85)\n# TCK-5180 Geocoding vendor contract\nPlan: Business, 200 requests/second. Renewal: monthly, auto-billed to the platform cost centre.\nVendor contact: [REDACTED:EMAIL]. If the invoice fails, the vendor downgrades the plan to Free (50 rps).\n\n--- kb/TCK-5602-geo-vendor-invoice.md (score 2.52)\n# TCK-5602 Geocoding vendor invoice failed\nOpened: 2026-12-19 by finance-ops (auto-created from email [REDACTED:EMAIL]).\nInvoice #88213 payment failed: card on file expired. The vendor states the account moves to the Free plan within\n24 hours unless payment is updated. Status: waiting for new card from procurement.\n\n--- kb/RB-composer-task-failures.md (score 1.76)\n# Runbook: Composer shipments_hourly task failures\n1. Identify the first failing task in the DAG run. 2. Read the task log error. 3. Check recent deploys of\ndags/, sql/, lib/ and config/. 4. Check IAM for sa-composer. 5. Re-run failed tasks after the fix; backfill missed hours.\nContacts: data-platform on-call.\n",
+      "redactions": 2,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "search_logs",
+      "args": {
+        "query": "429",
+        "component": "composer_shipments_hourly"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:55:52+00:00",
+      "content": "8 matching entries; first=2026-12-20T03:13:00Z last=2026-12-20T06:10:00Z; by severity={'WARNING': 4, 'ERROR': 4}\nMost frequent message patterns: 4x enrich_geocode: <n> Too Many Requests from api.geo-vendor.example, retry <n>/<n>; 4x enrich_geocode: HTTPError: <n> Client Error: Too Many Requests for url https://api.geo-vendor.example/v<n>/geocode (X-Ra\nShowing 8:\n[2026-12-20T03:13:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\"}\n[2026-12-20T03:13:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T03:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T04:12:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:12:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T05:13:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:13:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\", \"http_status\": 429}\n[2026-12-20T06:10:00Z] composer_shipments_hourly WARNING: enrich_geocode: 429 Too Many Requests from api.geo-vendor.example, retry 1/3 {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:10:00Z] composer_shipments_hourly ERROR: enrich_geocode: HTTPError: 429 Client Error: Too Many Requests for url https://api.geo-vendor.example/v2/geocode (X-RateLimit-Limit: 50; X-RateLimit-Remaining: 0; X-Plan: free) after 3 retries {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\", \"http_status\": 429}",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E8",
+      "tool": "show_commit",
+      "args": {
+        "ref": "113e4a7"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:55:52+00:00",
+      "content": "commit 113e4a719fe0909b3e7dffc636ca2b48eb51b89e\nAuthor: marco.l <[REDACTED:EMAIL]>\nDate:   2026-12-20T00:15:00Z\n\n    geocode: log postcode on failure\n---\n lib/geocode.py | 2 ++\n 1 file changed, 2 insertions(+)\n\ndiff --git a/lib/geocode.py b/lib/geocode.py\nindex 6a160b4..b49bd96 100644\n--- a/lib/geocode.py\n+++ b/lib/geocode.py\n@@ -12,5 +12,7 @@ def enrich_batch(rows):\n             if r.status_code != 429:\n                 break\n             time.sleep(CFG[\"backoff_s\"] * (2 ** attempt))\n+        if not r.ok:\n+            print('geocode failed', row['destination_postcode'])\n         r.raise_for_status()\n         time.sleep(interval)\n",
+      "redactions": 1,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 7,
+        "input_tokens": 46068,
+        "output_tokens": 5238,
+        "total_tokens": 51306
+      }
+    },
+    "tool_calls": 8,
+    "investigation_tool_calls": 3,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "geocoding_rate_limit",
+    "bundle": "geocoding_rate_limit"
+  },
+  "decision": null
+}

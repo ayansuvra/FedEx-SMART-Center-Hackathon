@@ -1,0 +1,420 @@
+{
+  "package_id": "PKG-upstream_files_missing",
+  "created_at": "2026-12-26T19:57:32+00:00",
+  "status": "awaiting_approval",
+  "statement": "This package is advisory. The agent has not changed any code, configuration or infrastructure. Nothing will be applied without a human engineer's decision.",
+  "signal": {
+    "signal_id": "SIG-upstream_files_missing",
+    "source": "cloud-monitoring",
+    "title": "mart_freshness above threshold",
+    "description": "mart.shipments_daily has not been refreshed within the expected window.",
+    "component": "bq_mart_shipments_daily",
+    "metric": "freshness_min",
+    "observed_value": 140.0,
+    "threshold": 120.0,
+    "fired_at": "2026-12-20T06:15:00Z",
+    "labels": {
+      "policy": "mart_freshness",
+      "env": "prod"
+    }
+  },
+  "triage": {
+    "is_real_incident": true,
+    "confidence": 0.95,
+    "failure_domain": "data_pipeline",
+    "failure_domain_rationale": "The root cause is an upstream delivery failure where the vendor SFTP server returned 0 objects for inbound manifests, causing the storage transfer and downstream Airflow pipeline to fail due to missing source files.",
+    "severity": "SEV2",
+    "severity_rationale": "Key pipeline shipments_hourly is broken and mart freshness is impacted, blocking downstream consumers like eta_service, ops_dashboard, and finance_export, though no data loss or customer-facing outage has occurred yet.",
+    "affected_components": [
+      "bq_mart_shipments_daily",
+      "gcs_landing",
+      "composer_shipments_hourly",
+      "storage_transfer_manifests"
+    ],
+    "initial_hypotheses": [
+      "External vendor SFTP server stopped delivering or delayed hourly manifest files.",
+      "Storage transfer job configuration or credentials broke, failing to pull available files from the vendor SFTP source.",
+      "Network connectivity or firewall restrictions blocking the storage transfer service from reaching sftp.vendor.example."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E1",
+        "quote": "firing mart_freshness on bq_mart_shipments_daily: value=140 threshold=120 mart.shipments_daily not updated"
+      },
+      {
+        "evidence_id": "E2",
+        "quote": "gcs_landing | files_arrived | 1 | 0 | -20.0 | 2026-12-20T04:00:00Z"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/04/ (NOT_FOUND)"
+      }
+    ]
+  },
+  "rca": {
+    "verdict": "root_cause_identified",
+    "root_cause": "The external vendor failed to deliver hourly manifest files to their SFTP server, causing the storage transfer job to fail with a NOT_FOUND error.",
+    "failure_domain": "data_pipeline",
+    "component": "storage_transfer_manifests",
+    "trigger": "External vendor SFTP server stopped providing manifest files.",
+    "confidence": 0.95,
+    "confidence_rationale": "The logs explicitly show the storage transfer job failing because it found 0 objects at the expected source path, and the recent infrastructure change was verified to be unrelated to the data ingestion logic.",
+    "causal_chain": [
+      {
+        "step": "External vendor SFTP server stops providing manifest files at the expected path.",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/04/ (NOT_FOUND)"
+          }
+        ]
+      },
+      {
+        "step": "Storage transfer job fails to pull files, resulting in an empty landing zone.",
+        "citations": [
+          {
+            "evidence_id": "E2",
+            "quote": "gcs_landing | files_arrived | 1 | 0 | -20.0 | 2026-12-20T04:00:00Z"
+          }
+        ]
+      },
+      {
+        "step": "Airflow pipeline tasks time out waiting for missing manifest files.",
+        "citations": [
+          {
+            "evidence_id": "E4",
+            "quote": "wait_for_manifest: Sensor timed out after 3600s waiting for gs://acme-landing/manifests/manifest_20261220T04.csv"
+          }
+        ]
+      },
+      {
+        "step": "Downstream BigQuery mart freshness alert triggers due to lack of updated data.",
+        "citations": [
+          {
+            "evidence_id": "E1",
+            "quote": "firing mart_freshness on bq_mart_shipments_daily: value=140 threshold=120"
+          }
+        ]
+      }
+    ],
+    "timeline": [
+      {
+        "timestamp": "2026-12-20T01:15:00Z",
+        "event": "Commit 72235b1 adds notification channel (verified benign).",
+        "evidence_ids": [
+          "E3",
+          "E7"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:00:00Z",
+        "event": "Onset of data ingestion failure; gcs_landing files_arrived drops to 0.",
+        "evidence_ids": [
+          "E2"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:06:00Z",
+        "event": "Airflow sensor timeout for manifest_20261220T04.csv.",
+        "evidence_ids": [
+          "E4"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T04:31:00Z",
+        "event": "Storage transfer job logs NOT_FOUND error for vendor SFTP path.",
+        "evidence_ids": [
+          "E4",
+          "E6"
+        ]
+      },
+      {
+        "timestamp": "2026-12-20T06:15:00Z",
+        "event": "Mart freshness alert fires.",
+        "evidence_ids": [
+          "E1"
+        ]
+      }
+    ],
+    "hypotheses": [
+      {
+        "statement": "External vendor SFTP server stopped delivering files.",
+        "status": "confirmed",
+        "reasoning": "Logs confirm the storage transfer job consistently finds 0 objects at the source path.",
+        "evidence_ids": [
+          "E4",
+          "E6"
+        ]
+      },
+      {
+        "statement": "Recent infrastructure change (commit 72235b1) caused the failure.",
+        "status": "ruled_out",
+        "reasoning": "Code review shows the change only added a notification channel and did not modify transfer logic or paths.",
+        "evidence_ids": [
+          "E7"
+        ]
+      }
+    ],
+    "blast_radius": [
+      "eta_service",
+      "ops_dashboard",
+      "finance_export"
+    ],
+    "evidence_gaps": [
+      "Direct visibility into the vendor's internal systems to confirm why file generation stopped."
+    ]
+  },
+  "validation": {
+    "ok": true,
+    "total_citations": 4,
+    "valid_citations": 4,
+    "problems": []
+  },
+  "remediation": {
+    "summary": "The data pipeline failure is caused by an upstream delivery issue where the external vendor stopped providing hourly manifest files to their SFTP server. This resulted in the storage transfer job failing with a NOT_FOUND error (E6), causing downstream Airflow tasks to time out (E4) and triggering a freshness alert for the shipments mart (E1).",
+    "immediate_mitigation": [
+      {
+        "order": 1,
+        "action": "Contact the external vendor support team to report the missing manifest files at sftp://sftp.vendor.example/outbound/.",
+        "owner_hint": "Data Engineering / Vendor Management",
+        "reversible": false
+      },
+      {
+        "order": 2,
+        "action": "Pause the Airflow DAG 'composer_shipments_hourly' to prevent unnecessary retries and alert noise while the vendor resolves the issue.",
+        "owner_hint": "Data Engineering",
+        "reversible": true
+      }
+    ],
+    "permanent_fix": [
+      {
+        "order": 1,
+        "action": "Establish a formal SLA with the vendor for manifest delivery and implement an automated monitoring alert that triggers when the storage transfer job fails to find files, rather than waiting for downstream mart freshness alerts.",
+        "owner_hint": "Data Engineering / Vendor Management",
+        "reversible": false
+      }
+    ],
+    "risks": [
+      {
+        "risk": "Data backfill may be required once the vendor resumes delivery, which could cause temporary load spikes on BigQuery.",
+        "likelihood": "medium",
+        "mitigation": "Schedule the backfill during off-peak hours and monitor BigQuery slot utilization."
+      }
+    ],
+    "impact": "Applying the fix will restore data flow to the shipments mart, enabling downstream services (eta_service, ops_dashboard, finance_export) to receive updated data. Not applying the fix will result in continued data staleness, impacting business operations that rely on the shipments mart for reporting and logistics planning.",
+    "validation_approach": [
+      "Verify that the storage transfer job 'vendor-manifest-pull' successfully completes and transfers files from the vendor SFTP server.",
+      "Confirm that the Airflow DAG 'composer_shipments_hourly' completes successfully for the missed intervals.",
+      "Check that the 'bq_mart_shipments_daily' freshness metric returns to the baseline of ~18 minutes."
+    ],
+    "rollback_plan": [
+      "If the fix involves configuration changes to the transfer job, revert the Terraform changes to the previous known-good state."
+    ],
+    "alternatives_considered": [
+      "Manually uploading missing files if the vendor provides them via an alternative channel (e.g., email or secure bucket).",
+      "Implementing a retry-with-backoff strategy in the Airflow sensor to handle intermittent vendor delays."
+    ],
+    "preventive_actions": [
+      "Implement a proactive 'missing_data' alert that triggers if the storage transfer job fails to find files for two consecutive hours.",
+      "Add a data quality check at the landing zone to validate the presence and schema of manifest files before triggering downstream processing."
+    ],
+    "citations": [
+      {
+        "evidence_id": "E6",
+        "quote": "Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/04/ (NOT_FOUND)"
+      },
+      {
+        "evidence_id": "E4",
+        "quote": "wait_for_manifest: Sensor timed out after 3600s waiting for gs://acme-landing/manifests/manifest_20261220T04.csv"
+      },
+      {
+        "evidence_id": "E1",
+        "quote": "firing mart_freshness on bq_mart_shipments_daily: value=140 threshold=120"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidence_id": "E1",
+      "tool": "list_alerts",
+      "args": {
+        "start": "2026-12-19T06:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "alerts",
+      "retrieved_at": "2026-12-26T19:57:14+00:00",
+      "content": "[2026-12-20T06:15:00Z] firing mart_freshness on bq_mart_shipments_daily: value=140 threshold=120 mart.shipments_daily not updated",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E2",
+      "tool": "scan_metric_anomalies",
+      "args": {
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z"
+      },
+      "source": "metrics",
+      "retrieved_at": "2026-12-26T19:57:14+00:00",
+      "content": "component | metric | baseline_mean | worst_value | z | onset\nbq_mart_shipments_daily | freshness_min | 17.91 | 198 | +65.3 | 2026-12-20T04:00:00Z\ngcs_landing | files_arrived | 1 | 0 | -20.0 | 2026-12-20T04:00:00Z\ngcs_landing | manifest_rows | 5996 | 0 | -4.0 | 2026-12-20T04:00:00Z\nbq_mart_shipments_daily | rows_published | 5963 | 0 | -3.9 | 2026-12-20T04:00:00Z\nbq_staging_shipments | rows_loaded | 5977 | 0 | -3.8 | 2026-12-20T04:00:00Z\ngeocoding_api | success_rate | 0.9951 | 1.002 | +3.6 | 2026-12-20T04:00:00Z",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E3",
+      "tool": "recent_changes",
+      "args": {
+        "start": "2026-12-17T06:15:00Z",
+        "end": "2026-12-20T06:15:00Z"
+      },
+      "source": "git+deployments+audit",
+      "retrieved_at": "2026-12-26T19:57:14+00:00",
+      "content": "6 changes between 2026-12-17T06:15:00Z and 2026-12-20T06:15:00Z:\n[2026-12-17T08:15:00Z] COMMIT f34573d by priya.n: dashboard: add last_status dimension label\n[2026-12-18T14:15:00Z] COMMIT a8b6650 by dev.ops-bot: chore: pin google-cloud-bigquery 3.27\n[2026-12-19T00:15:00Z] AUDIT actor=[REDACTED:EMAIL] action=google.cloud.bigquery.v2.DatasetService.PatchDataset resource=projects/acme-shipments-prod/datasets/mart details={\"change\": \"add READER group:analysts\"}\n[2026-12-19T10:15:00Z] COMMIT 8572ef8 by marco.l: dashboard: rename tile\n[2026-12-20T01:15:00Z] COMMIT 72235b1 by aisha.k: infra: add notification channel for storage transfer\n[2026-12-20T03:15:00Z] COMMIT 8752934 by aisha.k: docs: fix typo in README",
+      "redactions": 1,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E4",
+      "tool": "search_logs",
+      "args": {
+        "min_severity": "WARNING",
+        "start": "2026-12-20T00:15:00Z",
+        "end": "2026-12-20T06:45:00Z",
+        "limit": 30
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:57:14+00:00",
+      "content": "26 matching entries; first=2026-12-20T00:17:00Z last=2026-12-20T06:37:00Z; by severity={'WARNING': 17, 'ERROR': 9}\nMost frequent message patterns: 3x wait_for_manifest: Sensor timed out after <n>s waiting for gs://acme-landing/manifests/manifest_<n>T<n>.csv; 3x Task load_manifests skipped: upstream_failed; 3x Task transform_shipments skipped: upstream_failed; 3x Task enrich_geocode skipped: upstream_failed; 3x Task dq_checks skipped: upstream_failed\nShowing 26:\n[2026-12-20T00:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T04:06:00Z] composer_shipments_hourly ERROR: wait_for_manifest: Sensor timed out after 3600s waiting for gs://acme-landing/manifests/manifest_20261220T04.csv {\"task_id\": \"wait_for_manifest\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:08:00Z] composer_shipments_hourly WARNING: Task load_manifests skipped: upstream_failed {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:10:00Z] composer_shipments_hourly WARNING: Task transform_shipments skipped: upstream_failed {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:12:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:15:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:16:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T04:05:00+00:00\"}\n[2026-12-20T04:17:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T04:05:00+00:00 failed\n[2026-12-20T04:31:00Z] storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/04/ (NOT_FOUND)\n[2026-12-20T05:02:00Z] storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/05/ (NOT_FOUND)\n[2026-12-20T05:07:00Z] composer_shipments_hourly ERROR: wait_for_manifest: Sensor timed out after 3600s waiting for gs://acme-landing/manifests/manifest_20261220T05.csv {\"task_id\": \"wait_for_manifest\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:09:00Z] composer_shipments_hourly WARNING: Task load_manifests skipped: upstream_failed {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:12:00Z] composer_shipments_hourly WARNING: Task transform_shipments skipped: upstream_failed {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:15:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:16:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:17:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T05:05:00+00:00\"}\n[2026-12-20T05:17:00Z] ingest_tracking WARNING: urllib3 connection pool is full, discarding connection: api.carrier.example\n[2026-12-20T05:18:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T05:05:00+00:00 failed\n[2026-12-20T06:08:00Z] composer_shipments_hourly ERROR: wait_for_manifest: Sensor timed out after 3600s waiting for gs://acme-landing/manifests/manifest_20261220T06.csv {\"task_id\": \"wait_for_manifest\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:10:00Z] composer_shipments_hourly WARNING: Task load_manifests skipped: upstream_failed {\"task_id\": \"load_manifests\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:12:00Z] composer_shipments_hourly WARNING: Task transform_shipments skipped: upstream_failed {\"task_id\": \"transform_shipments\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:14:00Z] composer_shipments_hourly WARNING: Task enrich_geocode skipped: upstream_failed {\"task_id\": \"enrich_geocode\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:17:00Z] composer_shipments_hourly WARNING: Task dq_checks skipped: upstream_failed {\"task_id\": \"dq_checks\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:18:00Z] composer_shipments_hourly WARNING: Task publish_mart skipped: upstream_failed {\"task_id\": \"publish_mart\", \"run_id\": \"scheduled__2026-12-20T06:05:00+00:00\"}\n[2026-12-20T06:19:00Z] composer_shipments_hourly ERROR: DAG run shipments_hourly scheduled__2026-12-20T06:05:00+00:00 failed\n[2026-12-20T06:37:00Z] storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/06/ (NOT_FOUND)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E5",
+      "tool": "get_dependencies",
+      "args": {
+        "component": "bq_mart_shipments_daily",
+        "direction": "both"
+      },
+      "source": "lineage",
+      "retrieved_at": "2026-12-26T19:57:14+00:00",
+      "content": "bq_mart_shipments_daily [bigquery_table] owner=analytics\nUpstream (depends on): bq_staging_shipments(hop 1), composer_shipments_hourly(hop 2), gcs_landing(hop 3), bq_raw_tracking_events(hop 3), geocoding_api(hop 3), bigquery(hop 3)\nDownstream (impacted if this fails): eta_service(hop 1), ops_dashboard(hop 1), finance_export(hop 1)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E6",
+      "tool": "search_logs",
+      "args": {
+        "component": "storage_transfer_manifests",
+        "query": "transferJobs/vendor-manifest-pull",
+        "min_severity": "ERROR"
+      },
+      "source": "logs",
+      "retrieved_at": "2026-12-26T19:57:20+00:00",
+      "content": "3 matching entries; first=2026-12-20T04:31:00Z last=2026-12-20T06:37:00Z; by severity={'ERROR': 3}\nMost frequent message patterns: 3x Transfer operation transferJobs/vendor-manifest-pull failed: <n> objects found at source sftp://sftp.vendor.example/outb\nShowing 3:\n[2026-12-20T04:31:00Z] storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/04/ (NOT_FOUND)\n[2026-12-20T05:02:00Z] storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/05/ (NOT_FOUND)\n[2026-12-20T06:37:00Z] storage_transfer_manifests ERROR: Transfer operation transferJobs/vendor-manifest-pull failed: 0 objects found at source sftp://sftp.vendor.example/outbound/2026-12-20/06/ (NOT_FOUND)",
+      "redactions": 0,
+      "injection_flags": []
+    },
+    {
+      "evidence_id": "E7",
+      "tool": "show_commit",
+      "args": {
+        "ref": "72235b1"
+      },
+      "source": "git",
+      "retrieved_at": "2026-12-26T19:57:20+00:00",
+      "content": "commit 72235b1ea0b6152dc5b89e4ede2d14a478c94e3d\nAuthor: aisha.k <[REDACTED:EMAIL]>\nDate:   2026-12-20T01:15:00Z\n\n    infra: add notification channel for storage transfer\n---\n infra/terraform/transfer.tf | 4 ++++\n 1 file changed, 4 insertions(+)\n\ndiff --git a/infra/terraform/transfer.tf b/infra/terraform/transfer.tf\nnew file mode 100644\nindex 0000000..cd5b5ac\n--- /dev/null\n+++ b/infra/terraform/transfer.tf\n@@ -0,0 +1,4 @@\n+resource \"google_storage_transfer_job\" \"vendor_manifest_pull\" {\n+  description = \"vendor-manifest-pull\"\n+  notification_config { pubsub_topic = \"projects/acme-shipments-prod/topics/transfer-notifications\" }\n+}\n",
+      "redactions": 1,
+      "injection_flags": []
+    }
+  ],
+  "usage": {
+    "models": {
+      "gemini-3.5-flash-lite": {
+        "calls": 4,
+        "input_tokens": 24941,
+        "output_tokens": 2708,
+        "total_tokens": 27649
+      },
+      "gemini-3.1-flash-lite": {
+        "calls": 2,
+        "input_tokens": 10893,
+        "output_tokens": 2000,
+        "total_tokens": 12893
+      }
+    },
+    "tool_calls": 7,
+    "investigation_tool_calls": 2,
+    "external_services": [
+      "Google Gemini API (generativelanguage.googleapis.com) via langchain-google-genai"
+    ],
+    "models_used": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.1-flash-lite"
+    },
+    "model_fallbacks": [
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash",
+        "next_model": "gemini-3.5-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To monitor "
+      },
+      {
+        "role": "reasoner",
+        "node": "diagnose",
+        "failed_model": "gemini-3.5-flash-lite",
+        "next_model": "gemini-3.1-flash-lite",
+        "error": "Error calling model 'gemini-3.5-flash-lite' (RESOURCE_EXHAUSTED): 429 RESOURCE_EXHAUSTED. {'error': {'code': 429, 'message': 'You exceeded your current quota, please check your plan and billing details. For more information on this error, head to: https://aistudio.google.com/docs/rate-limits. To mon"
+      }
+    ]
+  },
+  "run_config": {
+    "models": {
+      "investigator": "gemini-3.5-flash-lite",
+      "reasoner": "gemini-3.5-flash",
+      "fallbacks": [
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite"
+      ],
+      "temperature": 0.0,
+      "seed": 42,
+      "max_retries": 1,
+      "timeout_s": 75,
+      "fallback_rounds": 2,
+      "fallback_pause_s": 20,
+      "thinking_level": null
+    },
+    "budgets": {
+      "max_tool_calls": 30,
+      "min_tool_calls": 3,
+      "max_validation_retries": 2,
+      "max_send_backs": 3,
+      "tool_output_chars": 6000
+    },
+    "level": 2,
+    "prompt_sha256": {
+      "diagnose": "b201fc9b59c375a2",
+      "investigate": "de1a0d82f0c634d0",
+      "recommend": "bdf207947322e697",
+      "system": "0b8020edb0ff7b61",
+      "triage": "f10422be0dbb8ab9"
+    },
+    "taxonomy": [
+      "data_pipeline",
+      "schema_contract",
+      "sql_transformation",
+      "gcp_service",
+      "auth_connectivity",
+      "infra_config",
+      "api_dependency",
+      "data_quality",
+      "code_defect",
+      "other"
+    ],
+    "run_id": "upstream_files_missing",
+    "bundle": "upstream_files_missing"
+  },
+  "decision": null
+}
