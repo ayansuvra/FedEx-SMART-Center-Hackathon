@@ -1,0 +1,19 @@
+{
+  "scenario": "iam_role_removed",
+  "is_real": true,
+  "failure_domain": "auth_connectivity",
+  "accept_domains": [
+    "auth_connectivity",
+    "infra_config"
+  ],
+  "root_cause_terms": [
+    "dataeditor",
+    "permission",
+    "iam",
+    "403",
+    "access denied",
+    "sa-composer"
+  ],
+  "min_term_hits": 2,
+  "summary": "SEC-118 IAM cleanup removed roles/bigquery.dataEditor from sa-composer; loads fail with 403."
+}

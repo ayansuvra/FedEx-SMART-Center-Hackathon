@@ -1,0 +1,17 @@
+{
+  "scenario": "sql_join_duplicates",
+  "is_real": true,
+  "failure_domain": "sql_transformation",
+  "accept_domains": [
+    "sql_transformation",
+    "code_defect"
+  ],
+  "root_cause_terms": [
+    "is_latest",
+    "join",
+    "duplicate",
+    "transform_shipments"
+  ],
+  "min_term_hits": 2,
+  "summary": "Commit removed the is_latest join filter; transform produces duplicates; dq_checks fails."
+}

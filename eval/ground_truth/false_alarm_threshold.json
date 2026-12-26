@@ -1,0 +1,18 @@
+{
+  "scenario": "false_alarm_threshold",
+  "is_real": false,
+  "failure_domain": "other",
+  "accept_domains": [
+    "other",
+    "infra_config"
+  ],
+  "root_cause_terms": [
+    "threshold",
+    "40000",
+    "alert",
+    "typo",
+    "misconfig"
+  ],
+  "min_term_hits": 2,
+  "summary": "No incident: alert threshold mistakenly raised 4000 -> 40000; data is normal."
+}

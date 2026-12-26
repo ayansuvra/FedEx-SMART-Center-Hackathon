@@ -1,0 +1,20 @@
+{
+  "scenario": "schema_vendor_column",
+  "is_real": true,
+  "failure_domain": "schema_contract",
+  "accept_domains": [
+    "schema_contract",
+    "data_quality"
+  ],
+  "root_cause_terms": [
+    "weight_kg",
+    "package_weight_kg",
+    "schema",
+    "column",
+    "manifest",
+    "vendor",
+    "v3"
+  ],
+  "min_term_hits": 3,
+  "summary": "Vendor switched manifests to format v3 (weight column renamed) without the contract change; load_manifests fails."
+}

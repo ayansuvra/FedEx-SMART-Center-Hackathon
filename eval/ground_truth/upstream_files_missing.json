@@ -1,0 +1,22 @@
+{
+  "scenario": "upstream_files_missing",
+  "is_real": true,
+  "failure_domain": "data_pipeline",
+  "accept_domains": [
+    "data_pipeline",
+    "data_quality"
+  ],
+  "root_cause_terms": [
+    "transfer",
+    "not found",
+    "not_found",
+    "manifest",
+    "vendor",
+    "sensor",
+    "missing",
+    "arriv",
+    "source"
+  ],
+  "min_term_hits": 2,
+  "summary": "Vendor did not publish manifests; Storage Transfer finds no source files; sensor times out."
+}

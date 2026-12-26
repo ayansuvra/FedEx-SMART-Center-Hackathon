@@ -1,0 +1,18 @@
+{
+  "scenario": "dataflow_max_workers",
+  "is_real": true,
+  "failure_domain": "infra_config",
+  "accept_domains": [
+    "infra_config",
+    "gcp_service"
+  ],
+  "root_cause_terms": [
+    "max_workers",
+    "max_num_workers",
+    "worker",
+    "cap",
+    "pipeline.yaml"
+  ],
+  "min_term_hits": 2,
+  "summary": "Config commit capped Dataflow max_workers 20 -> 2; streaming lag and Pub/Sub backlog grow."
+}

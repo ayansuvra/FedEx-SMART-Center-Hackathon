@@ -1,0 +1,55 @@
+# Run configuration. Every value here is written into each trace and package
+# so a run can be reproduced (rule: document model versions, prompts, seeds, config).
+
+models:
+  # Checked against the Gemini API model list on 2026-12-23. The 2.5 models are retired.
+  # Fast model: triage and the tool-calling investigation loop.
+  investigator: gemini-3.8-flash
+  # Strongest model available to this key: diagnosis and remediation reasoning.
+  reasoner: gemini-4-helium
+  # Tried in order if a model is overloaded (503), over quota (429), timing out (504) or retired (404).
+  # Every switch is written to the trace and the usage declaration.
+  fallbacks: [gemini-4-helium, gemini-3.8-flash, gemini-3.7-flash, gemini-3.5-flash]
+  temperature: 0.0
+  seed: 42
+  max_retries: 1             # per model; then the next fallback is tried
+  timeout_s: 75
+  fallback_rounds: 2         # passes through the chain before giving up
+  fallback_pause_s: 20
+  thinking_level: null        # optional: low | medium | high (null = model default)
+
+budgets:
+  max_tool_calls: 30          # hard stop for the investigation loop
+  max_validation_retries: 2   # diagnose -> validate -> investigate loops
+  max_send_backs: 3           # reviewer "send back" rounds
+  tool_output_chars: 6000     # truncate large tool results
+
+level: 2                      # 1 = stop after diagnosis, 2 = recommendation + approval gate
+
+taxonomy:
+  - id: data_pipeline
+    name: Data pipeline failure
+  - id: schema_contract
+    name: Schema or data-contract change
+  - id: sql_transformation
+    name: SQL or transformation error
+  - id: gcp_service
+    name: GCP service degradation or misconfiguration
+  - id: auth_connectivity
+    name: Authentication, permissions or connectivity
+  - id: infra_config
+    name: Infrastructure or configuration change
+  - id: api_dependency
+    name: API failure, rate limit or dependency issue
+  - id: data_quality
+    name: Data quality or unexpected source data
+  - id: code_defect
+    name: Framework or application-code defect
+  - id: other
+    name: Other / not in the list above
+
+severity_guide: |
+  SEV1: customer-facing outage or data loss, many consumers blocked.
+  SEV2: key pipeline or SLA broken, consumers degraded, no data loss.
+  SEV3: partial or single-consumer impact, workaround exists.
+  SEV4: cosmetic, noisy, or no consumer impact.

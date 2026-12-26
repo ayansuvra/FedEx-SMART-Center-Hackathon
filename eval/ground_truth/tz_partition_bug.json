@@ -1,0 +1,18 @@
+{
+  "scenario": "tz_partition_bug",
+  "is_real": true,
+  "failure_domain": "code_defect",
+  "accept_domains": [
+    "code_defect"
+  ],
+  "root_cause_terms": [
+    "timeutils",
+    "partition",
+    "timezone",
+    "los_angeles",
+    "partition_for_run",
+    "utc"
+  ],
+  "min_term_hits": 2,
+  "summary": "Refactor computes partition in America/Los_Angeles; transform selects the previous day; 0 rows published silently."
+}

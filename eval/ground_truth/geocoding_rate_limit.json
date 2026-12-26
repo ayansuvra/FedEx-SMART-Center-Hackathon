@@ -1,0 +1,19 @@
+{
+  "scenario": "geocoding_rate_limit",
+  "is_real": true,
+  "failure_domain": "api_dependency",
+  "accept_domains": [
+    "api_dependency"
+  ],
+  "root_cause_terms": [
+    "429",
+    "rate limit",
+    "quota",
+    "free",
+    "plan",
+    "50",
+    "invoice"
+  ],
+  "min_term_hits": 2,
+  "summary": "Vendor downgraded plan to Free (50 rps) after failed invoice; enrich_geocode hits 429s."
+}

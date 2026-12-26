@@ -1,0 +1,17 @@
+{
+  "scenario": "null_postcodes",
+  "is_real": true,
+  "failure_domain": "data_quality",
+  "accept_domains": [
+    "data_quality"
+  ],
+  "root_cause_terms": [
+    "null",
+    "destination_postcode",
+    "postcode",
+    "source",
+    "vendor"
+  ],
+  "min_term_hits": 2,
+  "summary": "Source manifests contain ~38% null destination_postcode; dq_checks fails. Formatting commit is a red herring."
+}

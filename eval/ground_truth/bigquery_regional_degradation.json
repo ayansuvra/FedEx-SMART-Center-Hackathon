@@ -1,0 +1,19 @@
+{
+  "scenario": "bigquery_regional_degradation",
+  "is_real": true,
+  "failure_domain": "gcp_service",
+  "accept_domains": [
+    "gcp_service"
+  ],
+  "root_cause_terms": [
+    "bigquery",
+    "503",
+    "backenderror",
+    "asia-south1",
+    "service health",
+    "degrad",
+    "google"
+  ],
+  "min_term_hits": 2,
+  "summary": "BigQuery regional degradation in asia-south1 (Google incident); no platform change."
+}
